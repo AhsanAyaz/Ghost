@@ -1,19 +1,19 @@
 import {act, renderHook} from '@testing-library/react';
 import useForm from '../../../src/hooks/use-form';
 
-// Mock timers for testing delays
-beforeEach(() => {
-    vi.useFakeTimers();
-    vi.clearAllMocks();
-});
-
-afterEach(() => {
-    vi.useRealTimers();
-    vi.clearAllMocks();
-    vi.restoreAllMocks();
-});
-
 describe('useForm', () => {
+    // Mock timers for testing delays
+    beforeEach(() => {
+        vi.useFakeTimers();
+        vi.clearAllMocks();
+    });
+
+    afterEach(() => {
+        vi.useRealTimers();
+        vi.clearAllMocks();
+        vi.restoreAllMocks();
+    });
+
     describe('formState', () => {
         it('returns the initial form state', () => {
             const {result} = renderHook(() => useForm({
@@ -427,7 +427,7 @@ describe('useForm', () => {
 
             expect(result.current!.okProps).toEqual({
                 disabled: false,
-                color: 'black',
+                variant: 'default',
                 label: undefined
             });
         });
@@ -455,7 +455,7 @@ describe('useForm', () => {
             // Check that we're in saving state
             expect(result.current!.okProps).toEqual({
                 disabled: true,
-                color: 'black',
+                variant: 'default',
                 label: 'Saving...'
             });
         });
@@ -475,7 +475,7 @@ describe('useForm', () => {
 
             expect(result.current!.okProps).toEqual({
                 disabled: false,
-                color: 'green',
+                variant: 'default',
                 label: 'Saved'
             });
         });
@@ -498,7 +498,7 @@ describe('useForm', () => {
 
             expect(result.current!.okProps).toEqual({
                 disabled: false,
-                color: 'red',
+                variant: 'destructive',
                 label: 'Retry'
             });
         });

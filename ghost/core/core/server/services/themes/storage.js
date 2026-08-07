@@ -12,6 +12,10 @@ const ThemeStorage = require('./theme-storage');
 const themeLoader = require('./loader');
 const activator = require('./activation-bridge');
 const toJSON = require('./to-json');
+const {
+    isThemeUploadSizeLimitError,
+    reportThemeUploadSizeLimitError
+} = require('./upload-size-limit-reporter');
 
 const settingsCache = require('../../../shared/settings-cache');
 
@@ -22,6 +26,8 @@ const messages = {
     destroyDefaultTheme: 'Deleting the default theme is not allowed.',
     destroyActive: 'Deleting the active theme is not allowed.'
 };
+
+const INVALID_THEME_REGEX = /^[./]*$/;
 
 let themeStorage;
 
@@ -53,6 +59,13 @@ module.exports = {
         if (zip.name === 'casper.zip' || zip.name === 'source.zip') {
             throw new errors.ValidationError({
                 message: tpl(messages.overrideDefaultTheme)
+            });
+        }
+
+        // Reject theme names that only contain path elements.
+        if (INVALID_THEME_REGEX.test(themeName)) {
+            throw new errors.ValidationError({
+                message: 'Invalid theme name.'
             });
         }
 
@@ -94,6 +107,14 @@ module.exports = {
                 theme: toJSON(themeName, themeErrors)
             };
         } catch (error) {
+            if (isThemeUploadSizeLimitError(error)) {
+                try {
+                    reportThemeUploadSizeLimitError(error, {themeName, zip});
+                } catch (reportingError) {
+                    logging.error(reportingError);
+                }
+            }
+
             // restore backup if we renamed an existing theme but saving failed
             if (renamedExisting) {
                 return getStorage().exists(themeName).then((themeExists) => {

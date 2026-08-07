@@ -1,5 +1,5 @@
 const crypto = require('crypto');
-const BaseCacheAdapter = require('@tryghost/adapter-base-cache');
+const {CacheBase} = require('@tryghost/adapter-base-cache');
 const errors = require('@tryghost/errors');
 const logging = require('@tryghost/logging');
 const metrics = require('@tryghost/metrics');
@@ -9,13 +9,14 @@ const redisStoreFactory = require('./redis-store-factory');
 
 const PREFIX_HASH_KEY = 'prefix_hash';
 
-class AdapterCacheRedis extends BaseCacheAdapter {
+class AdapterCacheRedis extends CacheBase {
     /**
      *
      * @param {Object} config
      * @param {Object} [config.cache] - caching instance compatible with cache-manager's redis store
      * @param {string} [config.host] - redis host used in case no cache instance provided
      * @param {number} [config.port] - redis port used in case no cache instance provided
+     * @param {string} [config.username] - redis username used in case no cache instance provided
      * @param {string} [config.password] - redis password used in case no cache instance provided
      * @param {Object} [config.clusterConfig] - redis cluster config used in case no cache instance provided
      * @param {Object} [config.storeConfig] - extra redis client config used in case no cache instance provided
@@ -50,7 +51,7 @@ class AdapterCacheRedis extends BaseCacheAdapter {
                 username: config.username,
                 password: config.password,
                 retryStrategy: () => {
-                    return (config.storeConfig.retryConnectSeconds || 10) * 1000;
+                    return (config.storeConfig?.retryConnectSeconds || 10) * 1000;
                 },
                 ...config.storeConfig,
                 clusterConfig: config.clusterConfig

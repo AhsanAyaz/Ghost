@@ -5,7 +5,7 @@ const config = require('../../../shared/config');
 const labs = require('../../../shared/labs');
 const tpl = require('@tryghost/tpl');
 const errors = require('@tryghost/errors');
-const adapterManager = require('../adapter-manager');
+const adapterManager = require('../adapter-manager').default;
 const logging = require('@tryghost/logging');
 const list = require('./list');
 
@@ -58,7 +58,11 @@ const check = async function check(themeName, theme, options = {}) {
             keepExtractedDir: true,
             checkVersion: checkedVersion,
             labs: labs.getAll(),
-            skipChecks: options.skipChecks || false
+            skipChecks: options.skipChecks || false,
+            limits: {
+                perEntryUncompressedBytes: config.get('theme:uploadLimits:entryUncompressedBytes'),
+                totalUncompressedBytes: config.get('theme:uploadLimits:totalUncompressedBytes')
+            }
         });
     } else {
         debug('non-zip mode');

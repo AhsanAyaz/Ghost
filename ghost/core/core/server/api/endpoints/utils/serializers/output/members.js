@@ -1,10 +1,13 @@
 //@ts-check
 const _ = require('lodash');
 const debug = require('@tryghost/debug')('api:endpoints:utils:serializers:output:members');
-const {unparse} = require('@tryghost/members-csv');
+const {serialize: serializeCSV} = require('../../../../../services/members/import-export/csv');
+// The export CSV row shape and its encode live in the domain (typed against the export
+// row) rather than here, so a change to the export row is caught by the compiler.
+const {toExportCsvRow} = require('../../../../../services/members/import-export/export/exporter');
 const mappers = require('./mappers');
 const {Transform} = require('stream');
-const papaparse = require('papaparse');
+const {createCSVStreamResponse} = require('./stream-csv-response');
 module.exports = {
     browse: createSerializer('browse', paginatedMembers),
     read: createSerializer('read', singleMember),
@@ -23,69 +26,6 @@ module.exports = {
     mrrStats: createSerializer('mrrStats', passthrough),
     activityFeed: createSerializer('activityFeed', activityFeed)
 };
-
-// Columns to export in CSV
-const CSV_HEADERS = [
-    'id',
-    'email',
-    'name',
-    'note',
-    'subscribed_to_emails',
-    'complimentary_plan',
-    'stripe_customer_id',
-    'created_at',
-    'deleted_at',
-    'labels',
-    'tiers',
-    'gift_id'
-];
-
-/**
- * Formats a single member for CSV export
- * @param {Object} member - Member object
- * @returns {Object} Formatted member
- */
-function formatMemberForCSV(member) {
-    let labels = '';
-    if (Array.isArray(member.labels)) {
-        labels = member.labels.map((l) => {
-            return typeof l === 'string' ? l : l.name;
-        }).join(',');
-    }
-
-    let tiers = '';
-    if (Array.isArray(member.tiers)) {
-        tiers = member.tiers.map((tier) => {
-            return tier.name;
-        }).join(',');
-    }
-
-    // Convert boolean 'false' to empty string for tests to pass
-    // Only comped = true should result in 'true', otherwise empty string
-    const complimentaryPlan = member.comped === true ? 'true' : '';
-
-    // Gift members carry the gift id so an exported CSV can be re-imported and reassigned
-    // back to a (possibly new) member record via the gifts table
-    const giftId = member.gift_id || '';
-
-    // Convert subscribed boolean to string representation
-    const subscribedToEmails = member.subscribed === true ? 'true' : 'false';
-
-    return {
-        id: member.id,
-        email: member.email,
-        name: member.name,
-        note: member.note,
-        subscribed_to_emails: subscribedToEmails,
-        complimentary_plan: complimentaryPlan,
-        stripe_customer_id: member.stripe_customer_id,
-        created_at: member.created_at,
-        deleted_at: member.deleted_at || null,
-        labels: labels,
-        tiers: tiers,
-        gift_id: giftId
-    };
-}
 
 /**
  * @template PageMeta
@@ -184,6 +124,8 @@ function serializeMember(member, options) {
         status: json.status,
         last_seen_at: json.last_seen_at,
         attribution: serializeAttribution(json.attribution),
+        enable_comment_notifications: json.enable_comment_notifications,
+        enable_updates_and_announcements: json.enable_updates_and_announcements,
         unsubscribe_url: json.unsubscribe_url,
         can_comment: json.can_comment,
         commenting: json.commenting
@@ -192,6 +134,14 @@ function serializeMember(member, options) {
     if (json.products) {
         serialized.tiers = json.products;
     }
+
+    // Present on a read whenever the flag is on; absent otherwise, and absent on
+    // browse. An empty object is a member with no values set.
+    if (json.custom_fields) {
+        serialized.custom_fields = json.custom_fields;
+    }
+
+    serialized.current_subscription = json.current_subscription || null;
 
     // Rename subscriptions.price.product to subscriptions.price.tier
     for (const subscription of serialized.subscriptions) {
@@ -270,6 +220,8 @@ function createSerializer(debugString, serialize) {
  * @prop {number} email_opened_count
  * @prop {number} email_open_rate
  * @prop {null|SerializedEmailRecipient[]} email_recipients
+ * @prop {boolean} enable_comment_notifications
+ * @prop {boolean|null} enable_updates_and_announcements
  * @prop {'free'|'paid'|'comped'|'gift'} status
  * @prop {boolean} can_comment
  * @prop {null|{disabled: boolean, disabled_reason: string, disabled_until: string|null}} commenting
@@ -416,38 +368,27 @@ function serializeNewsletters(newsletters) {
  * @returns {Transform} Transform stream that converts objects to CSV
  */
 function createCSVTransform() {
-    let isFirstChunk = true;
-    
+    // Locked in from the first row rather than declared up front: custom fields
+    // add a column per site, so the column set isn't known until a row arrives.
+    // Every row carries the same keys, so the first is representative.
+    let fields = null;
+
     return new Transform({
         objectMode: true,
         transform(member, encoding, callback) {
             try {
                 // Format the member data for CSV
-                const formattedMember = formatMemberForCSV(member);
-                
+                const formattedMember = toExportCsvRow(member);
+
                 // For first chunk, include the headers
-                if (isFirstChunk) {
-                    const csv = papaparse.unparse({
-                        fields: CSV_HEADERS,
-                        data: [formattedMember]
-                    }, {
-                        header: true,
-                        escapeFormulae: true,
-                        newline: '\r\n' // Explicitly set Windows-style line endings for compatibility
-                    });
-                    isFirstChunk = false;
+                if (fields === null) {
+                    fields = Object.keys(formattedMember);
+                    const csv = serializeCSV([formattedMember], {columns: fields, header: true});
                     callback(null, csv);
                 } else {
                     // For subsequent chunks, don't include headers, just the data
-                    const csv = papaparse.unparse({
-                        fields: CSV_HEADERS,
-                        data: [formattedMember]
-                    }, {
-                        header: false,
-                        escapeFormulae: true,
-                        newline: '\r\n' // Explicitly set Windows-style line endings for compatibility
-                    });
-                    
+                    const csv = serializeCSV([formattedMember], {columns: fields, header: false});
+
                     // Make sure each row starts with a newline to ensure separation between rows
                     // Ensure consistent line endings by using explicit CR+LF sequence
                     callback(null, '\r\n' + csv.replace(/^\r?\n+/, ''));
@@ -462,37 +403,21 @@ function createCSVTransform() {
 /**
  * @template PageMeta
  *
- * @param {{data: any[]|Object}} data
+ * @param {{data: NodeJS.ReadableStream, filename?: string}} data
  *
- * @returns {string|Function} - A CSV string or response handler function
+ * @returns {Function} - A response handler that streams the CSV
  */
 function exportCSV(data) {
     debug('exportCSV');
-    
-    // Check if data.data is a stream (has the pipe method)
-    if (data.data && typeof data.data.pipe === 'function') {
-        // Return a function that will handle the response
-        return function streamResponse(req, res, next) {
-            debug('CSV stream response');
-            
-            // Create transform to convert objects to CSV
-            const csvTransform = createCSVTransform();
-            
-            // Handle stream errors
-            data.data.on('error', (err) => {
-                next(err);
-            });
-            
-            // Set required headers for CSV downloads
-            const datetime = (new Date()).toJSON().substring(0, 10);
-            res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-            res.setHeader('Content-Disposition', `attachment; filename="members.${datetime}.csv"`);
-            
-            // Pipe the data through the transform and to the response
-            data.data.pipe(csvTransform).pipe(res);
-        };
-    }
-    
-    // Otherwise use the unparse function for array data
-    return unparse(data.data);
+
+    // The export endpoint always yields a stream (response.stream: true), so there is
+    // only ever a stream to pipe.
+    const datetime = (new Date()).toJSON().substring(0, 10);
+    const filename = data.filename || `members.${datetime}.csv`;
+
+    return createCSVStreamResponse({
+        source: data.data,
+        transform: createCSVTransform(),
+        filename
+    });
 }

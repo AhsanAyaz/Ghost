@@ -29,7 +29,7 @@ describe('MentionSendingService', function () {
         sinon.restore();
     });
 
-    after(function () {
+    afterAll(function () {
         nock.cleanAll();
         nock.enableNetConnect();
     });
@@ -132,6 +132,7 @@ describe('MentionSendingService', function () {
         it('Sends on publish', async function () {
             const service = new MentionSendingService({
                 isEnabled: () => true,
+                getPostData: () => ({}),
                 getPostUrl: () => 'https://site.com/post/',
                 jobService: jobService
             });
@@ -154,6 +155,7 @@ describe('MentionSendingService', function () {
         it('Sends on unpublish', async function () {
             const service = new MentionSendingService({
                 isEnabled: () => true,
+                getPostData: () => ({}),
                 getPostUrl: () => 'https://site.com/post/',
                 jobService: jobService
             });
@@ -173,9 +175,43 @@ describe('MentionSendingService', function () {
             assert.equal(firstCall.previousHtml, 'same');
         });
 
+        it('Resolves the url from previous data when the post was destroyed', async function () {
+            // Deleting a published post fires `unpublished` with the model
+            // already destroyed: own attributes cleared, previous state kept.
+            const getPostData = sinon.stub().resolves({});
+            const getPostUrl = sinon.stub().returns('https://site.com/gone/');
+            const service = new MentionSendingService({
+                isEnabled: () => true,
+                getPostData,
+                getPostUrl,
+                jobService: jobService
+            });
+            const stub = sinon.stub(service, 'sendForHTMLResource');
+
+            const previous = {id: 'post-id', status: 'published', html: 'linky', slug: 'gone', type: 'post'};
+            const destroyedPost = {
+                attributes: {},
+                get: () => undefined,
+                previous: prop => previous[prop],
+                previousAttributes: () => previous,
+                toJSON: () => ({tags: [], authors: []})
+            };
+
+            await service.sendForPost(destroyedPost);
+
+            sinon.assert.calledOnce(stub);
+            assert.equal(stub.getCall(0).args[0].url.toString(), 'https://site.com/gone/');
+            // resolved from the destroyed model's previous data, not by loading it
+            sinon.assert.notCalled(getPostData);
+            assert.equal(getPostUrl.getCall(0).args[0], 'post-id');
+            assert.equal(getPostUrl.getCall(0).args[1].status, 'published');
+            assert.equal(getPostUrl.getCall(0).args[1].slug, 'gone');
+        });
+
         it('Sends on html change', async function () {
             const service = new MentionSendingService({
                 isEnabled: () => true,
+                getPostData: () => ({}),
                 getPostUrl: () => 'https://site.com/post/',
                 jobService: jobService
             });
@@ -198,6 +234,7 @@ describe('MentionSendingService', function () {
         it('Catches and logs errors', async function () {
             const service = new MentionSendingService({
                 isEnabled: () => true,
+                getPostData: () => ({}),
                 getPostUrl: () => 'https://site.com/post/'
             });
             sinon.stub(service, 'sendForHTMLResource').rejects(new Error('Internal error test'));
@@ -215,6 +252,7 @@ describe('MentionSendingService', function () {
         it('Sends no mentions for posts without html and previous html', async function () {
             const service = new MentionSendingService({
                 isEnabled: () => true,
+                getPostData: () => ({}),
                 getPostUrl: () => 'https://site.com/post/',
                 jobService: jobService
             });
@@ -232,8 +270,7 @@ describe('MentionSendingService', function () {
     });
 
     describe('sendForHTMLResource', function () {
-        it('Sends to all links', async function () {
-            this.retries(1);
+        it('Sends to all links', {retry: 1}, async function () {
             let counter = 0;
             const scope = nock('https://example.org')
                 .persist()
@@ -265,8 +302,7 @@ describe('MentionSendingService', function () {
             assert.equal(counter, 3);
         });
 
-        it('Catches and logs errors', async function () {
-            this.retries(1);
+        it('Catches and logs errors', {retry: 1}, async function () {
             let counter = 0;
             const scope = nock('https://example.org')
                 .persist()
@@ -302,8 +338,7 @@ describe('MentionSendingService', function () {
             sinon.assert.calledOnce(errorLogStub);
         });
 
-        it('Sends to deleted links', async function () {
-            this.retries(1);
+        it('Sends to deleted links', {retry: 1}, async function () {
             let counter = 0;
             const scope = nock('https://example.org')
                 .persist()
@@ -405,8 +440,7 @@ describe('MentionSendingService', function () {
     });
 
     describe('send', function () {
-        it('Can handle 202 accepted responses', async function () {
-            this.retries(1);
+        it('Can handle 202 accepted responses', {retry: 1}, async function () {
             const source = new URL('https://example.com/source');
             const target = new URL('https://target.com/target');
             const endpoint = new URL('https://example.org/webmentions-test');
@@ -424,8 +458,7 @@ describe('MentionSendingService', function () {
             assert(scope.isDone());
         });
 
-        it('Can handle 201 created responses', async function () {
-            this.retries(1);
+        it('Can handle 201 created responses', {retry: 1}, async function () {
             const source = new URL('https://example.com/source');
             const target = new URL('https://target.com/target');
             const endpoint = new URL('https://example.org/webmentions-test');
@@ -443,8 +476,7 @@ describe('MentionSendingService', function () {
             assert(scope.isDone());
         });
 
-        it('Can handle 400 responses', async function () {
-            this.retries(1);
+        it('Can handle 400 responses', {retry: 1}, async function () {
             const scope = nock('https://example.org')
                 .persist()
                 .post('/webmentions-test')
@@ -459,8 +491,7 @@ describe('MentionSendingService', function () {
             assert(scope.isDone());
         });
 
-        it('Can handle 500 responses', async function () {
-            this.retries(1);
+        it('Can handle 500 responses', {retry: 1}, async function () {
             const scope = nock('https://example.org')
                 .persist()
                 .post('/webmentions-test')
@@ -475,8 +506,7 @@ describe('MentionSendingService', function () {
             assert(scope.isDone());
         });
 
-        it('Can handle redirect responses', async function () {
-            this.retries(1);
+        it('Can handle redirect responses', {retry: 1}, async function () {
             const scope = nock('https://example.org')
                 .persist()
                 .post('/webmentions-test')
@@ -498,8 +528,7 @@ describe('MentionSendingService', function () {
             assert(scope2.isDone());
         });
 
-        it('Can handle network errors', async function () {
-            this.retries(1);
+        it('Can handle network errors', {retry: 1}, async function () {
             const scope = nock('https://example.org')
                 .persist()
                 .post('/webmentions-test')

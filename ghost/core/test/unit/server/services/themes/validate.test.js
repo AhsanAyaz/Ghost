@@ -3,10 +3,11 @@ const validate = require('../../../../../core/server/services/themes/validate');
 const list = require('../../../../../core/server/services/themes/list');
 const gscan = require('gscan');
 const assert = require('node:assert/strict');
-const adapterManager = require('../../../../../core/server/services/adapter-manager');
+const adapterManager = require('../../../../../core/server/services/adapter-manager').default;
 const InMemoryCache = require('../../../../../core/server/adapters/cache/MemoryCache');
 const logging = require('@tryghost/logging');
 const _ = require('lodash');
+const config = require('../../../../../core/shared/config');
 
 describe('Themes', function () {
     let checkZipStub;
@@ -49,6 +50,12 @@ describe('Themes', function () {
                 .then((checkedTheme) => {
                     sinon.assert.calledOnce(checkZipStub);
                     sinon.assert.calledWith(checkZipStub, testTheme);
+                    sinon.assert.calledWith(checkZipStub, testTheme, sinon.match({
+                        limits: {
+                            perEntryUncompressedBytes: config.get('theme:uploadLimits:entryUncompressedBytes'),
+                            totalUncompressedBytes: config.get('theme:uploadLimits:totalUncompressedBytes')
+                        }
+                    }));
                     sinon.assert.notCalled(checkStub);
                     sinon.assert.calledOnce(formatStub);
                     assert(_.isPlainObject(checkedTheme));
@@ -153,7 +160,7 @@ describe('Themes', function () {
             path: '/path/to/theme'
         };
 
-        before(function () {
+        beforeAll(function () {
             list.init();
             list.set(testTheme.name, testTheme);
             validate.init();

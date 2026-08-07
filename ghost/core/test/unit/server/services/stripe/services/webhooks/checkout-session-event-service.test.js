@@ -32,7 +32,7 @@ describe('CheckoutSessionEventService', function () {
         };
 
         giftService = {
-            recordPurchase: sinon.stub().resolves(true)
+            completePurchase: sinon.stub().resolves(true)
         };
 
         staffServiceEmails = {
@@ -87,6 +87,26 @@ describe('CheckoutSessionEventService', function () {
             sinon.assert.calledWith(handleDonationEventStub, session);
         });
 
+        it('should call handleDonationEvent if session mode is payment and session metadata ghost_donation is string true', async function () {
+            const service = createService();
+            const session = {mode: 'payment', metadata: {ghost_donation: 'true'}};
+            const handleDonationEventStub = sinon.stub(service, 'handleDonationEvent');
+
+            await service.handleEvent(session);
+
+            sinon.assert.calledWith(handleDonationEventStub, session);
+        });
+
+        it('should ignore false donation metadata flags', async function () {
+            const service = createService();
+            const session = {mode: 'payment', metadata: {ghost_donation: 'false'}};
+            const handleDonationEventStub = sinon.stub(service, 'handleDonationEvent');
+
+            await service.handleEvent(session);
+
+            sinon.assert.notCalled(handleDonationEventStub);
+        });
+
         it('should call handleGiftEvent if session mode is payment and session metadata ghost_gift is present', async function () {
             const service = createService();
             const session = {mode: 'payment', metadata: {ghost_gift: 'true'}};
@@ -95,6 +115,40 @@ describe('CheckoutSessionEventService', function () {
             await service.handleEvent(session);
 
             sinon.assert.calledWith(handleGiftEventStub, session);
+        });
+
+        it('should ignore false gift metadata flags', async function () {
+            const service = createService();
+            const session = {mode: 'payment', metadata: {ghost_gift: 'false'}};
+            const handleGiftEventStub = sinon.stub(service, 'handleGiftEvent');
+
+            await service.handleEvent(session);
+
+            sinon.assert.notCalled(handleGiftEventStub);
+        });
+
+        it('should ignore payment sessions with conflicting donation and gift markers', async function () {
+            const service = createService();
+            const session = {mode: 'payment', metadata: {ghost_donation: '', ghost_gift: 'true'}};
+            const handleDonationEventStub = sinon.stub(service, 'handleDonationEvent');
+            const handleGiftEventStub = sinon.stub(service, 'handleGiftEvent');
+
+            await service.handleEvent(session);
+
+            sinon.assert.notCalled(handleDonationEventStub);
+            sinon.assert.notCalled(handleGiftEventStub);
+        });
+
+        it('should ignore payment sessions when both donation and gift markers are true', async function () {
+            const service = createService();
+            const session = {mode: 'payment', metadata: {ghost_donation: true, ghost_gift: 'true'}};
+            const handleDonationEventStub = sinon.stub(service, 'handleDonationEvent');
+            const handleGiftEventStub = sinon.stub(service, 'handleGiftEvent');
+
+            await service.handleEvent(session);
+
+            sinon.assert.notCalled(handleDonationEventStub);
+            sinon.assert.notCalled(handleGiftEventStub);
         });
 
         it('should do nothing if session mode is unsupported', async function () {
@@ -271,11 +325,13 @@ describe('CheckoutSessionEventService', function () {
     });
 
     describe('handleSetupEvent', function () {
-        it('fires getSetupIntent', function () {
+        it('fires getSetupIntent', async function () {
             const service = createService();
             const session = {setup_intent: 'si_123'};
 
-            service.handleSetupEvent(session);
+            api.getSetupIntent.resolves({metadata: {customer_id: 'cust_123'}});
+
+            await service.handleSetupEvent(session);
 
             sinon.assert.calledWith(api.getSetupIntent, 'si_123');
         });
@@ -565,7 +621,7 @@ describe('CheckoutSessionEventService', function () {
     });
 
     describe('handleGiftEvent', function () {
-        it('calls giftService.recordPurchase with session data', async function () {
+        it('calls giftService.completePurchase with session data', async function () {
             const service = createService();
             const session = {
                 id: 'cs_test_123',
@@ -588,16 +644,16 @@ describe('CheckoutSessionEventService', function () {
 
             await service.handleGiftEvent(session);
 
-            sinon.assert.calledOnce(giftService.recordPurchase);
+            sinon.assert.calledOnce(giftService.completePurchase);
 
-            const purchaseData = giftService.recordPurchase.getCall(0).args[0];
+            const purchaseData = giftService.completePurchase.getCall(0).args[0];
 
             assert.equal(purchaseData.token, 'abc-123-token');
             assert.equal(purchaseData.buyerEmail, 'buyer@example.com');
             assert.equal(purchaseData.stripeCustomerId, 'cust_123');
             assert.equal(purchaseData.tierId, 'tier_456');
             assert.equal(purchaseData.cadence, 'year');
-            assert.equal(purchaseData.duration, '1');
+            assert.equal(purchaseData.duration, 1);
             assert.equal(purchaseData.currency, 'usd');
             assert.equal(purchaseData.amount, 5000);
             assert.equal(purchaseData.stripeCheckoutSessionId, 'cs_test_123');
@@ -627,9 +683,34 @@ describe('CheckoutSessionEventService', function () {
 
             await service.handleGiftEvent(session);
 
-            const purchaseData = giftService.recordPurchase.getCall(0).args[0];
+            const purchaseData = giftService.completePurchase.getCall(0).args[0];
 
             assert.equal(purchaseData.stripeCustomerId, null);
+        });
+
+        it('normalizes expanded Stripe resources to IDs', async function () {
+            const service = createService();
+            const session = {
+                id: 'cs_test_123',
+                amount_total: 5000,
+                currency: 'usd',
+                customer: {id: 'cust_123'},
+                payment_intent: {id: 'pi_test_456'},
+                customer_details: {email: 'buyer@example.com'},
+                metadata: {
+                    gift_token: 'abc-123-token',
+                    tier_id: 'tier_456',
+                    cadence: 'year',
+                    duration: '1'
+                }
+            };
+
+            await service.handleGiftEvent(session);
+
+            sinon.assert.calledOnceWithExactly(giftService.completePurchase, sinon.match({
+                stripeCustomerId: 'cust_123',
+                stripePaymentIntentId: 'pi_test_456'
+            }));
         });
     });
 

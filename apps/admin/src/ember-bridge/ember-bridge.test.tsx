@@ -4,6 +4,7 @@ import { describe, expect, beforeEach, afterEach, vi, test as baseTest } from "v
 import { queryClientFixtures, type TestWrapperComponent } from "@test-utils/fixtures/query-client";
 import type { QueryClient } from "@tanstack/react-query";
 import type { StateBridge, StateBridgeEventMap } from "./ember-bridge";
+import { getMemberCountQueryKey } from "@tryghost/admin-x-framework/api/members";
 
 const queryTest = baseTest.extend<{
     queryClient: QueryClient;
@@ -39,8 +40,9 @@ function createMockStateBridge(sidebarVisible = true) {
         onUpdate: vi.fn(),
         onInvalidate: vi.fn(),
         onDelete: vi.fn(),
-        on: on as StateBridge['on'],
-        off: off as StateBridge['off'],
+        isFeatureEnabled: vi.fn().mockReturnValue(false),
+        on,
+        off,
         sidebarVisible,
         getRouteUrl: vi.fn(),
         isRouteActive: vi.fn(),
@@ -61,13 +63,14 @@ declare global {
 
 let useEmberDataSync: typeof import('./ember-bridge').useEmberDataSync;
 let useEmberAuthSync: typeof import('./ember-bridge').useEmberAuthSync;
+let useEmberFeatureFlag: typeof import('./ember-bridge').useEmberFeatureFlag;
 let useSidebarVisibility: typeof import('./ember-bridge').useSidebarVisibility;
 let useEmberRouting: typeof import('./ember-bridge').useEmberRouting;
 
 beforeEach(async () => {
     vi.resetModules();
     vi.useRealTimers();
-    ({ useEmberDataSync, useEmberAuthSync, useSidebarVisibility, useEmberRouting } = await import('./ember-bridge'));
+    ({ useEmberDataSync, useEmberAuthSync, useEmberFeatureFlag, useSidebarVisibility, useEmberRouting } = await import('./ember-bridge'));
     delete window.EmberBridge;
 });
 
@@ -75,6 +78,50 @@ afterEach(() => {
     delete window.EmberBridge;
     vi.clearAllTimers();
     vi.useRealTimers();
+});
+
+describe('useEmberFeatureFlag', () => {
+    test('updates when Ember feature ownership changes', async () => {
+        const mock = createMockStateBridge();
+        let enabled = false;
+        mock.stateBridge.isFeatureEnabled = vi.fn(() => enabled);
+        window.EmberBridge = {state: mock.stateBridge};
+
+        const {result} = renderHook(() => useEmberFeatureFlag('tagDetailsReact'));
+        expect(result.current).toBe(false);
+
+        enabled = true;
+        act(() => mock.emit('featureFlagsChange', undefined));
+
+        await waitFor(() => expect(result.current).toBe(true));
+    });
+
+    test('updates when the Ember bridge becomes available after subscribing', async () => {
+        vi.useFakeTimers();
+        const mock = createMockStateBridge();
+        mock.stateBridge.isFeatureEnabled = vi.fn(() => true);
+
+        const {result} = renderHook(() => useEmberFeatureFlag('tagDetailsReact'));
+        expect(result.current).toBeUndefined();
+
+        window.EmberBridge = {state: mock.stateBridge};
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(100);
+        });
+
+        expect(mock.onSpy).toHaveBeenCalledWith('featureFlagsChange', expect.any(Function));
+        expect(result.current).toBe(true);
+    });
+
+    test('distinguishes loading Ember settings from an unavailable bridge', () => {
+        const mock = createMockStateBridge();
+        mock.stateBridge.isFeatureEnabled = vi.fn(() => undefined);
+        window.EmberBridge = {state: mock.stateBridge};
+
+        const {result} = renderHook(() => useEmberFeatureFlag('tagDetailsReact'));
+
+        expect(result.current).toBeNull();
+    });
 });
 
 describe('useEmberDataSync', () => {
@@ -112,6 +159,41 @@ describe('useEmberDataSync', () => {
         });
 
         unmount();
+    });
+
+    queryTest('invalidates the sidebar member count query for Ember member changes', async ({ queryClient, wrapper }) => {
+        const mock = createMockStateBridge();
+        window.EmberBridge = { state: mock.stateBridge };
+        const sidebarMemberCountKey = getMemberCountQueryKey();
+        const postsKey = ['PostsResponseType', '/posts'];
+
+        queryClient.setQueryDefaults(sidebarMemberCountKey, {gcTime: Infinity});
+        queryClient.setQueryDefaults(postsKey, {gcTime: Infinity});
+        queryClient.setQueryData(sidebarMemberCountKey, {
+            members: [],
+            meta: {pagination: {page: 1, limit: 1, pages: 1, total: 102466, next: null, prev: null}}
+        });
+        queryClient.setQueryData(postsKey, { posts: [] });
+
+        renderHook(() => useEmberDataSync(), { wrapper });
+
+        await waitFor(() => {
+            expect(mock.onSpy).toHaveBeenCalledWith('emberDataChange', expect.any(Function));
+        });
+
+        act(() => {
+            mock.emit('emberDataChange', {
+                operation: 'delete',
+                modelName: 'member',
+                id: 'member-1',
+                data: null,
+            });
+        });
+
+        await waitFor(() => {
+            expect(queryClient.getQueryState(sidebarMemberCountKey)?.isInvalidated).toBe(true);
+            expect(queryClient.getQueryState(postsKey)?.isInvalidated).toBe(false);
+        });
     });
 
     queryTest('ignores unmapped Ember models', async ({ queryClient, wrapper }) => {
@@ -390,7 +472,7 @@ describe('useEmberRouting', () => {
 
         let renderCount = 0;
         const { result } = renderHook(() => {
-            renderCount++;
+            renderCount += 1;
             return useEmberRouting();
         });
 

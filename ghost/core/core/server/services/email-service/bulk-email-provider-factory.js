@@ -47,9 +47,10 @@ function resolveProvider(config, settings) {
  * @param {object} deps.config
  * @param {object} deps.settings - settings cache
  * @param {Function} [deps.errorHandler]
+ * @param {object} [deps.labs]
  * @returns {{provider: 'mailgun'|'resend', client: object, emailProvider: object}}
  */
-function createBulkEmailProvider({config, settings, errorHandler}) {
+function createBulkEmailProvider({config, settings, errorHandler, labs}) {
     const provider = resolveProvider(config, settings);
     logging.info(`[BulkEmail] Using provider: ${provider}`);
 
@@ -59,8 +60,12 @@ function createBulkEmailProvider({config, settings, errorHandler}) {
         return {provider, client, emailProvider};
     }
 
-    const client = new MailgunClient({config, settings});
-    const emailProvider = new MailgunEmailProvider({mailgunClient: client, errorHandler});
+    // `labs` and `config` are forwarded to keep the Mailgun path byte-for-byte
+    // equivalent to upstream's own construction in email-service-wrapper.js.
+    // Upstream added both after this fork branched; omitting them silently
+    // downgrades Mailgun users to a different feature set than stock Ghost.
+    const client = new MailgunClient({config, settings, labs});
+    const emailProvider = new MailgunEmailProvider({mailgunClient: client, config, errorHandler});
     return {provider, client, emailProvider};
 }
 

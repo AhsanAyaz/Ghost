@@ -5,14 +5,12 @@ const tpl = require('@tryghost/tpl');
 const url = require('./utils/url');
 const slugFilterOrder = require('./utils/slug-filter-order');
 const localUtils = require('../../index');
-const mobiledoc = require('../../../../../lib/mobiledoc');
 const postsMetaSchema = require('../../../../../data/schema').tables.posts_meta;
 const postsSchema = require('../../../../../data/schema').tables.posts;
 const clean = require('./utils/clean');
 const lexical = require('../../../../../lib/lexical');
 
 const messages = {
-    failedHtmlToMobiledoc: 'Failed to convert HTML to Mobiledoc',
     failedHtmlToLexical: 'Failed to convert HTML to Lexical'
 };
 
@@ -78,16 +76,13 @@ function defaultRelations(frame) {
     // Apply same mapping as content API
     mapWithRelated(frame);
 
-    // Additional defaults for admin API
-    if (frame.options.withRelated) {
-        return;
+    // Additional defaults for admin API. Applied before the URL force-load so
+    // a forced relation can never preempt the full admin default list.
+    if (!frame.options.withRelated && !frame.options.columns) {
+        frame.options.withRelated = ['tags', 'authors', 'authors.roles', 'email', 'tiers', 'newsletter', 'count.clicks'];
     }
 
-    if (frame.options.columns && !frame.options.withRelated) {
-        return false;
-    }
-
-    frame.options.withRelated = ['tags', 'authors', 'authors.roles', 'email', 'tiers', 'newsletter', 'count.clicks'];
+    url.forceUrlRelations(frame, 'posts');
 }
 
 function setDefaultOrder(frame) {
@@ -166,6 +161,7 @@ module.exports = {
             setDefaultOrder(frame);
             forceVisibilityColumn(frame);
             mapWithRelated(frame);
+            url.forceUrlRelations(frame, 'posts');
         }
 
         if (!localUtils.isContentAPI(frame)) {
@@ -192,6 +188,7 @@ module.exports = {
 
             setDefaultOrder(frame);
             forceVisibilityColumn(frame);
+            url.forceUrlRelations(frame, 'posts');
         }
 
         if (!localUtils.isContentAPI(frame)) {
@@ -208,25 +205,6 @@ module.exports = {
             const html = frame.data.posts[0].html;
 
             if (frame.options.source === 'html' && !_.isEmpty(html)) {
-                if (process.env.CI) {
-                    console.time('htmlToMobiledocConverter (post)'); // eslint-disable-line no-console
-                }
-
-                try {
-                    frame.data.posts[0].mobiledoc = JSON.stringify(mobiledoc.htmlToMobiledocConverter(html));
-                } catch (err) {
-                    throw new ValidationError({
-                        message: tpl(messages.failedHtmlToMobiledoc),
-                        err
-                    });
-                }
-
-                if (process.env.CI) {
-                    console.timeEnd('htmlToMobiledocConverter (post)'); // eslint-disable-line no-console
-                }
-
-                // normally we don't allow both mobiledoc+lexical but the model layer will remove lexical
-                // if mobiledoc is already present to avoid migrating formats outside of an explicit conversion
                 if (process.env.CI) {
                     console.time('htmlToLexicalConverter (post)'); // eslint-disable-line no-console
                 }

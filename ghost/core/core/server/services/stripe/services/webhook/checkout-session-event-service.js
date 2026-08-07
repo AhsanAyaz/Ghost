@@ -6,6 +6,30 @@ const {
 } = require('../../../lib/member-signup-contexts');
 /** @typedef {import('../../../lib/member-signup-contexts').SignupContext} SignupContext */
 
+function isStripeMetadataTrue(value) {
+    return value === true || value === 'true';
+}
+
+function hasStripeMetadataKey(metadata, key) {
+    return Object.prototype.hasOwnProperty.call(metadata || {}, key);
+}
+
+function hasConflictingCheckoutFlowMetadata(metadata) {
+    return hasStripeMetadataKey(metadata, 'ghost_donation') && hasStripeMetadataKey(metadata, 'ghost_gift');
+}
+
+function getStripeResourceId(resource) {
+    if (typeof resource === 'string') {
+        return resource;
+    }
+
+    if (resource && typeof resource === 'object' && typeof resource.id === 'string') {
+        return resource.id;
+    }
+
+    return null;
+}
+
 /**
  * Handles `checkout.session.completed` webhook events
  *
@@ -51,10 +75,17 @@ module.exports = class CheckoutSessionEventService {
             await this.handleSubscriptionEvent(session);
         }
 
-        if (session.mode === 'payment' && session.metadata?.ghost_donation) {
-            await this.handleDonationEvent(session);
-        } else if (session.mode === 'payment' && session.metadata?.ghost_gift) {
-            await this.handleGiftEvent(session);
+        if (session.mode === 'payment') {
+            if (hasConflictingCheckoutFlowMetadata(session.metadata)) {
+                logging.warn('Ignoring checkout session with conflicting payment flow metadata');
+                return;
+            }
+
+            if (isStripeMetadataTrue(session.metadata?.ghost_donation)) {
+                await this.handleDonationEvent(session);
+            } else if (isStripeMetadataTrue(session.metadata?.ghost_gift)) {
+                await this.handleGiftEvent(session);
+            }
         }
     }
 
@@ -64,17 +95,17 @@ module.exports = class CheckoutSessionEventService {
      * @param {import('stripe').Stripe.Checkout.Session} session
      */
     async handleGiftEvent(session) {
-        await this.deps.giftService.recordPurchase({
+        await this.deps.giftService.completePurchase({
             token: session.metadata?.gift_token,
             buyerEmail: session.customer_details?.email,
-            stripeCustomerId: session.customer ?? null,
+            stripeCustomerId: getStripeResourceId(session.customer),
             tierId: session.metadata?.tier_id,
             cadence: session.metadata?.cadence,
-            duration: session.metadata?.duration,
+            duration: Number(session.metadata?.duration),
             currency: session.currency,
             amount: session.amount_total,
             stripeCheckoutSessionId: session.id,
-            stripePaymentIntentId: session.payment_intent
+            stripePaymentIntentId: getStripeResourceId(session.payment_intent)
         });
     }
 

@@ -19,7 +19,7 @@ module.exports = {
             'resendIsConfigured',
             'emailAnalytics',
             'hostSettings',
-            'tenor',
+            'klipy',
             'pintura',
             'signupForm',
             'stats',

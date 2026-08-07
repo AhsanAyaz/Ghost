@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+const {deferred} = require('../../../../../utils/deferred')
 const sessionMiddleware = require('../../../../../../core/server/services/auth').session;
 const SessionMiddlware = require('../../../../../../core/server/services/auth/session/middleware');
 const models = require('../../../../../../core/server/models');
@@ -11,12 +12,21 @@ describe('Session Service', function () {
     });
 
     const fakeReq = function fakeReq() {
-        return {
-            session: {},
+        const req = {
             user: null,
             body: {},
             get() {}
         };
+
+        // Mimics express-session, where regenerate swaps in a new session object
+        const regenerate = function (cb) {
+            req.session = {regenerate};
+            cb();
+        };
+
+        req.session = {regenerate};
+
+        return req;
     };
 
     const fakeRes = function fakeRes() {
@@ -26,7 +36,8 @@ describe('Session Service', function () {
     };
 
     describe('createSession', function () {
-        it('sets req.session.origin from the Referer header', function (done) {
+        it('sets req.session.origin from the Referer header', function () {
+            const {promise, done} = deferred();
             const req = fakeReq();
             const res = fakeRes();
 
@@ -45,9 +56,11 @@ describe('Session Service', function () {
                 });
 
             sessionMiddleware.createSession(req, res);
+            return promise;
         });
 
-        it('sets req.session.user_id,origin,user_agent,ip and calls sendStatus with 201 if the check succeeds', function (done) {
+        it('sets req.session.user_id,origin,user_agent,ip and calls sendStatus with 201 if the check succeeds', function () {
+            const {promise, done} = deferred();
             const req = fakeReq();
             const res = fakeRes();
 
@@ -69,6 +82,7 @@ describe('Session Service', function () {
                 });
 
             sessionMiddleware.createSession(req, res);
+            return promise;
         });
 
         it('errors with a 403 when signing in while not verified', async function () {
@@ -144,7 +158,8 @@ describe('Session Service', function () {
     });
 
     describe('logout', function () {
-        it('calls next with InternalServerError if removeSessionForUser errors', function (done) {
+        it('calls next with InternalServerError if removeSessionForUser errors', function () {
+            const {promise, done} = deferred();
             const req = fakeReq();
             const res = fakeRes();
             const middleware = SessionMiddlware({
@@ -159,9 +174,11 @@ describe('Session Service', function () {
                 assert.equal(err.errorType, 'InternalServerError');
                 done();
             });
+            return promise;
         });
 
-        it('calls sendStatus with 204 if removeUserForSession does not error', function (done) {
+        it('calls sendStatus with 204 if removeUserForSession does not error', function () {
+            const {promise, done} = deferred();
             const req = fakeReq();
             const res = fakeRes();
             sinon.stub(res, 'sendStatus')
@@ -179,6 +196,7 @@ describe('Session Service', function () {
             });
 
             middleware.logout(req, res);
+            return promise;
         });
     });
 

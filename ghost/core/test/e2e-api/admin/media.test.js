@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+const {Blob} = require('node:buffer');
 const path = require('path');
 const fs = require('fs-extra');
 const supertest = require('supertest');
@@ -6,20 +7,20 @@ const sinon = require('sinon');
 const localUtils = require('./utils');
 const config = require('../../../core/shared/config');
 const logging = require('@tryghost/logging');
-const storage = require('../../../core/server/adapters/storage');
+const adapterManager = require('../../../core/server/services/adapter-manager').default;
 
 describe('Media API', function () {
     // NOTE: holds paths to media that need to be cleaned up after the tests are run
     const media = [];
     let request;
 
-    before(async function () {
+    beforeAll(async function () {
         await localUtils.startGhost();
         request = supertest.agent(config.get('url'));
         await localUtils.doAuth(request);
     });
 
-    after(function () {
+    afterAll(function () {
         media.forEach(function (image) {
             fs.removeSync(config.get('paths').appRoot + image);
         });
@@ -77,6 +78,21 @@ describe('Media API', function () {
             media.push(new URL(res.body.media[0].url).pathname);
         });
 
+        it('Can upload an Ogg audio with application/ogg content type', async function () {
+            const res = await request.post(localUtils.API.getApiQuery('media/upload'))
+                .set('Origin', config.get('url'))
+                .expect('Content-Type', /json/)
+                .field('ref', 'https://ghost.org/sample.ogg')
+                .attach('file', path.join(__dirname, '/../../utils/fixtures/media/sample.ogg'), {filename: 'sample.ogg', contentType: 'application/ogg'})
+                .attach('thumbnail', path.join(__dirname, '/../../utils/fixtures/images/ghost-logo.png'))
+                .expect(201);
+
+            assert.match(new URL(res.body.media[0].url).pathname, /\/content\/media\/\d+\/\d+\/sample\.ogg/);
+            assert.equal(res.body.media[0].ref, 'https://ghost.org/sample.ogg');
+
+            media.push(new URL(res.body.media[0].url).pathname);
+        });
+
         it('Can upload an mp3', async function () {
             const res = await request.post(localUtils.API.getApiQuery('media/upload'))
                 .set('Origin', config.get('url'))
@@ -120,7 +136,7 @@ describe('Media API', function () {
         });
 
         it('Passes the content type to the storage adapter when uploading an MP4', async function () {
-            const store = storage.getStorage('media');
+            const store = adapterManager.getAdapter('storage:media');
             const saveSpy = sinon.spy(store, 'save');
 
             const res = await request.post(localUtils.API.getApiQuery('media/upload'))
@@ -142,7 +158,7 @@ describe('Media API', function () {
         });
 
         it('Passes the content type to the storage adapter when uploading an MP3', async function () {
-            const store = storage.getStorage('media');
+            const store = adapterManager.getAdapter('storage:media');
             const saveSpy = sinon.spy(store, 'save');
 
             const res = await request.post(localUtils.API.getApiQuery('media/upload'))
@@ -159,7 +175,7 @@ describe('Media API', function () {
         });
 
         it('Rejects non-media file type', async function () {
-            const loggingStub = sinon.stub(logging, 'error');
+            const loggingStub = sinon.stub(logging, 'warn');
             const res = await request.post(localUtils.API.getApiQuery('media/upload'))
                 .set('Origin', config.get('url'))
                 .expect('Content-Type', /json/)
@@ -176,10 +192,9 @@ describe('Media API', function () {
 
             // Note: still using png mime type here but it doesn't matter because we're sending an invalid
             // request body anyway
-            const blob = await fetch('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAUAAAAFCAYAAACNbyblAAAAHElEQVQI12P4//8/w38GIAXDIBKE0DHxgljNBAAO9TXL0Y4OHwAAAABJRU5ErkJggg==').then(res => res.blob());
+            const blob = new Blob([Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAUAAAAFCAYAAACNbyblAAAAHElEQVQI12P4//8/w38GIAXDIBKE0DHxgljNBAAO9TXL0Y4OHwAAAABJRU5ErkJggg==', 'base64')], {type: 'image/png'});
             const brokenPayload = '--boundary\r\nContent-Disposition: form-data; name=\"image\"; filename=\"example.png\"\r\nContent-Type: image/png\r\n\r\n';
 
-            // eslint-disable-next-line no-undef
             const brokenDataBlob = await (new Blob([brokenPayload, blob.slice(0, Math.floor(blob.size / 2))], {
                 type: 'multipart/form-data; boundary=boundary'
             })).text();
@@ -198,12 +213,11 @@ describe('Media API', function () {
 
             // Note: still using png mime type here but it doesn't matter because we're sending an invalid
             // request body anyway
-            const blob = await fetch('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAUAAAAFCAYAAACNbyblAAAAHElEQVQI12P4//8/w38GIAXDIBKE0DHxgljNBAAO9TXL0Y4OHwAAAABJRU5ErkJggg==').then(res => res.blob());
+            const blob = new Blob([Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAUAAAAFCAYAAACNbyblAAAAHElEQVQI12P4//8/w38GIAXDIBKE0DHxgljNBAAO9TXL0Y4OHwAAAABJRU5ErkJggg==', 'base64')], {type: 'image/png'});
 
             // Note: this differs from above test by not including the boundary at the end of the payload
             const brokenPayload = '--boundary\r\nContent-Disposition: form-data; name=\"image\"; filename=\"example.png\"\r\nContent-Type: image/png\r\n';
 
-            // eslint-disable-next-line no-undef
             const brokenDataBlob = await (new Blob([brokenPayload, blob.slice(0, Math.floor(blob.size / 2))], {
                 type: 'multipart/form-data; boundary=boundary'
             })).text();

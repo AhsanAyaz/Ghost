@@ -15,7 +15,7 @@ describe('Page Component', () => {
         
         assert.ok(page.className.includes('max-w-page'), 'Should have max width class');
         assert.ok(page.className.includes('w-full'), 'Should have full width class');
-        assert.ok(page.className.includes('flex flex-col'), 'Should have flex column layout');
+        assert.ok(/\bflex\b/.test(page.className) && page.className.includes('flex-col'), 'Should have flex column layout');
     });
 
     it('applies custom className correctly', () => {
@@ -31,7 +31,7 @@ describe('Page Component', () => {
             <Page data-testid="page">
                 <h1>Page Title</h1>
                 <p>Page paragraph</p>
-                <button>Page button</button>
+                <button type="button">Page button</button>
             </Page>
         );
         
@@ -48,9 +48,9 @@ describe('Page Component', () => {
     it('passes additional props to the div element', () => {
         render(
             <Page 
-                data-testid="page" 
+                aria-label="Test page" 
+                data-testid="page"
                 id="test-page-id"
-                aria-label="Test page"
             >
                 Page Content
             </Page>

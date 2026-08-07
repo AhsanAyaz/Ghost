@@ -36,10 +36,11 @@ export function getSiteData({
     portalProducts = products.map(p => p.id),
     accentColor: accent_color = '#45C32E',
     portalPlans: portal_plans = ['free', 'monthly', 'yearly'],
+    portalDefaultPlan: portal_default_plan = '',
     membersSignupAccess: members_signup_access = 'all',
     freePriceName: free_price_name = 'Free',
     freePriceDescription: free_price_description = 'Free preview',
-    isStripeConfigured: is_stripe_configured = true,
+    paidMembersEnabled: paid_members_enabled = true,
     portalButton: portal_button = true,
     portalName: portal_name = true,
     portalButtonIcon: portal_button_icon = 'icon-1',
@@ -51,7 +52,8 @@ export function getSiteData({
     posts = getPostsData(),
     commentsEnabled,
     recommendations = [],
-    recommendationsEnabled
+    recommendationsEnabled,
+    labs = {}
 } = {}) {
     return {
         title,
@@ -66,10 +68,11 @@ export function getSiteData({
         members_signup_access,
         free_price_name,
         free_price_description,
-        is_stripe_configured,
+        paid_members_enabled,
         portal_button,
         portal_name,
         portal_plans,
+        ...(portal_default_plan ? {portal_default_plan} : {}),
         portal_button_icon,
         portal_button_signup_text,
         portal_button_style,
@@ -78,6 +81,7 @@ export function getSiteData({
         newsletters,
         recommendations,
         recommendations_enabled: !!recommendationsEnabled,
+        labs,
         editor_default_email_recipients,
         posts
     };

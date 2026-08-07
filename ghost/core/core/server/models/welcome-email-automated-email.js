@@ -1,6 +1,6 @@
 const ghostBookshelf = require('./base');
 const errors = require('@tryghost/errors');
-const urlUtils = require('../../shared/url-utils');
+const urlUtils = require('../../shared/url-utils').default;
 const lexicalLib = require('../lib/lexical');
 const {DEFAULT_EMAIL_DESIGN_SETTING_SLUG} = require('../services/member-welcome-emails/constants');
 
@@ -14,8 +14,8 @@ const WelcomeEmailAutomatedEmail = ghostBookshelf.Model.extend({
         return this.belongsTo('EmailDesignSetting', 'email_design_setting_id', 'id');
     },
 
-    welcomeEmailAutomation() {
-        return this.belongsTo('WelcomeEmailAutomation', 'welcome_email_automation_id', 'id');
+    automation() {
+        return this.belongsTo('Automation', 'welcome_email_automation_id', 'id');
     },
 
     nextWelcomeEmailAutomatedEmail() {

@@ -5,11 +5,18 @@ const localUtils = require('./utils');
 // This is a valid index.js file - it just exports a lot of stuff!
 // Long term we would like to change the API architecture to reduce this file,
 // but that's not the problem the index.js max - line eslint "proxy" rule is there to solve.
-/* eslint-disable max-lines */
 
 module.exports = {
     get automations() {
         return apiFramework.pipeline(require('./automations'), localUtils);
+    },
+
+    get automationActionLinks() {
+        return apiFramework.pipeline(require('./automation-action-links'), localUtils);
+    },
+
+    get automationEmailPreviews() {
+        return apiFramework.pipeline(require('./automation-email-previews'), localUtils);
     },
 
     get authentication() {
@@ -99,6 +106,10 @@ module.exports = {
 
     get members() {
         return apiFramework.pipeline(require('./members'), localUtils);
+    },
+
+    get membersCustomFields() {
+        return apiFramework.pipeline(require('./member-custom-fields'), localUtils);
     },
 
     get memberCommenting() {
@@ -229,6 +240,10 @@ module.exports = {
         return apiFramework.pipeline(require('./comment-likes'), localUtils);
     },
 
+    get commentDislikes() {
+        return apiFramework.pipeline(require('./comment-dislikes'), localUtils);
+    },
+
     get links() {
         return apiFramework.pipeline(require('./links'), localUtils);
     },
@@ -295,6 +310,10 @@ module.exports = {
 
     get giftsMembers() {
         return apiFramework.pipeline(require('./gifts-members'), localUtils, 'members');
+    },
+
+    get giftLinks() {
+        return apiFramework.pipeline(require('./gift-links'), localUtils);
     },
 
     get giftReminders() {

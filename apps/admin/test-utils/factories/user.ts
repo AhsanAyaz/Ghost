@@ -1,6 +1,9 @@
+// jsdom unit-tier factories only; acceptance specs use @tryghost/test-data
+// builders (see test-utils/acceptance/README.md).
+
 import type { User } from "@tryghost/admin-x-framework/api/users";
 
-export const createMockUser = (overrides?: Partial<User>): User => ({
+const createMockUser = (overrides?: Partial<User>): User => ({
     id: "user-123",
     name: "Test User",
     slug: "test-user",
@@ -35,7 +38,7 @@ export const createMockUser = (overrides?: Partial<User>): User => ({
     recommendation_notifications: true,
     milestone_notifications: true,
     donation_notifications: true,
-    gift_subscription_purchase_notification: true,
+    gift_subscription_notifications: true,
     roles: [
         {
             id: "1",

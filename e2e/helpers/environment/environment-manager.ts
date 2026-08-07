@@ -3,6 +3,7 @@ import logging from '@tryghost/logging';
 import {GhostInstance, MySQLManager} from './service-managers';
 import {GhostManager} from './service-managers/ghost-manager';
 import {randomUUID} from 'crypto';
+import type {EgressMonitor} from './service-managers/egress-monitor';
 import type {GhostConfig} from '@/helpers/playwright/fixture';
 
 const debug = baseDebug('e2e:EnvironmentManager');
@@ -23,9 +24,9 @@ type GhostEnvOverrides = GhostConfig | Record<string, string>;
  * - dev: Uses dev infrastructure with hot-reloading
  * - build: Uses pre-built image (set GHOST_E2E_IMAGE for registry images)
  * 
- * All modes use the same infrastructure (MySQL, Redis, Mailpit, Tinybird)
- * started via docker compose. Ghost and gateway containers are created
- * dynamically per-worker for test isolation.
+ * All modes use the same core infrastructure (MySQL, Redis, Mailpit) started
+ * via docker compose. Analytics/Tinybird services are optional. Ghost and
+ * gateway containers are created dynamically per-worker for test isolation.
  */
 export class EnvironmentManager {
     private readonly mode: EnvironmentMode;
@@ -144,6 +145,14 @@ export class EnvironmentManager {
      */
     async perTestTeardown(instance: GhostInstance): Promise<void> {
         await this.mysql.cleanupTestDatabase(instance.database);
+    }
+
+    /**
+     * Egress monitor for this worker, or null when disabled / unavailable.
+     * Records external hostnames the Ghost container resolves.
+     */
+    getEgressMonitor(): EgressMonitor | null {
+        return this.ghost.getEgressMonitor();
     }
 
     private async cleanupResources(): Promise<void> {

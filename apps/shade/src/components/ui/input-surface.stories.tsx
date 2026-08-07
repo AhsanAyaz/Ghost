@@ -4,11 +4,11 @@ import {inputSurface, inputSurfaceClasses} from './input-surface';
 
 /**
  * Docs-only Storybook entry for the `inputSurface` recipe.
- * Lives under "Foundations" rather than "Components" because there's no component to render —
+ * Lives under "Recipes" rather than "Components" because there's no component to render —
  * just a shared visual recipe that powers Input, Textarea, InputGroup and the Select trigger.
  */
 const meta: Meta = {
-    title: 'Foundations / Input Surface',
+    title: 'Recipes / Input Surface',
     tags: ['autodocs'],
     parameters: {
         docs: {
@@ -64,7 +64,7 @@ export const States: Story = {
     parameters: {
         docs: {
             description: {
-                story: 'Default, invalid (`aria-invalid="true"`), and disabled states for `\'self\'` mode.'
+                story: 'Default, invalid (`aria-invalid="true"`), and disabled field states for `\'self\'` mode. Text-entry controls compose `disabledFieldSelf` to keep values readable.'
             }
         }
     },
@@ -80,7 +80,7 @@ export const States: Story = {
                 aria-invalid
             />
             <input
-                className={cn(inputSurface('self'), inputBase)}
+                className={cn(inputSurface('self'), inputSurfaceClasses.disabledFieldSelf, inputBase)}
                 placeholder='Disabled'
                 disabled
             />
@@ -129,7 +129,7 @@ export const CustomFocusScope: Story = {
                 className={cn(
                     inputSurfaceClasses.base,
                     inputSurfaceClasses.invalidWithin,
-                    'has-[[data-slot=control]:focus-visible]:outline-hidden has-[[data-slot=control]:focus-visible]:bg-transparent has-[[data-slot=control]:focus-visible]:border-focus-ring has-[[data-slot=control]:focus-visible]:ring-2 has-[[data-slot=control]:focus-visible]:ring-focus-ring/25',
+                    'has-[[data-slot=control]:focus-visible]:border-focus-ring has-[[data-slot=control]:focus-visible]:ring-2 has-[[data-slot=control]:focus-visible]:ring-focus-ring/25 has-[[data-slot=control]:focus-visible]:outline-hidden',
                     'flex w-[320px] items-center gap-2 px-3 outline-hidden'
                 )}
             >

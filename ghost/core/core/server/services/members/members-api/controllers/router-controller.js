@@ -29,7 +29,6 @@ const messages = {
     memberNotFound: 'No member exists with this e-mail address.',
     invalidType: 'Invalid checkout type.',
     notConfigured: 'This site is not accepting payments at the moment.',
-    giftSubscriptionsNotEnabled: 'Gift subscriptions are not enabled on this site.',
     invalidNewsletters: 'Cannot subscribe to invalid newsletters {newsletters}',
     archivedNewsletters: 'Cannot subscribe to archived newsletters {newsletters}',
     otcNotSupported: 'OTC verification not supported.',
@@ -65,6 +64,65 @@ function extractGiftToken(input) {
     return input.trim();
 }
 
+const RESERVED_CHECKOUT_METADATA_KEYS = new Set([
+    'ghost_donation',
+    'ghost_gift',
+    'ghostSignupContext',
+    'gift_token',
+    'tier_id',
+    'cadence',
+    'duration'
+]);
+
+function removeReservedCheckoutMetadata(metadata) {
+    if (!metadata || typeof metadata !== 'object') {
+        return;
+    }
+
+    for (const key of RESERVED_CHECKOUT_METADATA_KEYS) {
+        delete metadata[key];
+    }
+}
+
+/**
+ * Validate that a candidate return URL (e.g. Stripe Checkout success/cancel URL) points back
+ * to the configured Ghost site. Returns `undefined` when the candidate is missing, malformed,
+ * on a different origin, or outside of the site's subpath (for subpath installs) — leaving
+ * the downstream Stripe service to fall back to its configured default URL.
+ *
+ * This prevents the public checkout endpoints being abused as open-redirect surfaces.
+ *
+ * @param {string | undefined} candidate - URL provided in the request body
+ * @param {string} siteUrl - The site URL returned by urlUtils.getSiteUrl()
+ * @returns {string | undefined} The candidate URL if same-origin, otherwise undefined
+ */
+function sanitizeReturnUrl(candidate, siteUrl) {
+    if (typeof candidate !== 'string' || candidate.length === 0) {
+        return undefined;
+    }
+
+    let site;
+    let url;
+
+    try {
+        site = new URL(siteUrl);
+        url = new URL(candidate);
+    } catch {
+        return undefined;
+    }
+
+    if (url.origin !== site.origin) {
+        return undefined;
+    }
+
+    // Normalize site/candidate paths to trailing-slash form so that /blog and /blog/
+    // are treated equivalently when the site is configured at a subpath.
+    const sitePath = site.pathname.endsWith('/') ? site.pathname : `${site.pathname}/`;
+    const urlPath = url.pathname.endsWith('/') ? url.pathname : `${url.pathname}/`;
+
+    return urlPath.startsWith(sitePath) ? url.href : undefined;
+}
+
 module.exports = class RouterController {
     #inboxLinksDnsResolver = new dns.Resolver({maxTimeout: 1000});
 
@@ -78,8 +136,8 @@ module.exports = class RouterController {
      * @param {any} deps.StripePrice
      * @param {() => boolean} deps.allowSelfSignup
      * @param {any} deps.magicLinkService
-     * @param {import('@tryghost/members-stripe-service')} deps.stripeAPIService
-     * @param {import('@tryghost/member-attribution')} deps.memberAttributionService
+     * @param {import('../../../stripe/stripe-api')} deps.stripeAPIService
+     * @param {import('../../../member-attribution')} deps.memberAttributionService
      * @param {any} deps.tokenService
      * @param {any} deps.sendEmailWithMagicLink
      * @param {{isSet(name: string): boolean}} deps.labsService
@@ -202,9 +260,10 @@ module.exports = class RouterController {
             customer = await this._stripeAPIService.getCustomer(subscription.get('customer_id'));
         }
 
+        const siteUrl = this._urlUtils.getSiteUrl();
         const session = await this._stripeAPIService.createCheckoutSetupSession(customer, {
-            successUrl: req.body.successUrl,
-            cancelUrl: req.body.cancelUrl,
+            successUrl: sanitizeReturnUrl(req.body.successUrl, siteUrl),
+            cancelUrl: sanitizeReturnUrl(req.body.cancelUrl, siteUrl),
             subscription_id: req.body.subscription_id,
             currency
         });
@@ -267,8 +326,9 @@ module.exports = class RouterController {
 
         const configurationId = this._settingsCache.get('stripe_billing_portal_configuration_id');
 
+        const siteUrl = this._urlUtils.getSiteUrl();
         const session = await this._stripeAPIService.createBillingPortalSession(customer, {
-            returnUrl: req.body.returnUrl,
+            returnUrl: sanitizeReturnUrl(req.body.returnUrl, siteUrl),
             ...(configurationId && {configurationId})
         });
         const sessionInfo = {
@@ -407,6 +467,13 @@ module.exports = class RouterController {
                 });
             }
 
+            if (offer.status && offer.status !== 'active') {
+                throw new BadRequestError({
+                    message: tpl(messages.offerArchived),
+                    context: 'Offer with id "' + offerId + '" is no longer active'
+                });
+            }
+
             if (!offer.tier) {
                 throw new BadRequestError({
                     message: 'Offer does not have a tier'
@@ -458,7 +525,7 @@ module.exports = class RouterController {
      * @param {string} options.cancelUrl URL to redirect to after cancelled checkout
      * @param {string} [options.email] Email address of the customer
      * @param {object} [options.member] Currently authenticated member OR member associated with the email address
-     * @param {object} [options.gift] Active gift subscription for the member
+     * @param {number|null} [options.giftTrialDays] Stable continuation decision from gift subscriptions
      * @param {boolean} options.isAuthenticated
      * @param {object} options.metadata Metadata to be passed to Stripe
      * @returns
@@ -591,7 +658,7 @@ module.exports = class RouterController {
      * @returns
      */
     async _createDonationCheckoutSession(options) {
-        if (!this._paymentsService.stripeAPIService.configured) {
+        if (!this._settingsHelpers.areDonationsEnabled()) {
             throw new DisabledFeatureError({
                 message: tpl(messages.notConfigured)
             });
@@ -613,9 +680,11 @@ module.exports = class RouterController {
 
     /**
      * @param {object} options
-     * @param {object} options.tier
-     * @param {'month'|'year'} options.cadence
-     * @param {string} options.email
+     * @param {string} options.tierId
+     * @param {string} [options.offerId]
+     * @param {string} [options.cadence]
+     * @param {number} [options.duration]
+     * @param {string} [options.email]
      * @param {string} options.successUrl
      * @param {string} options.cancelUrl
      * @param {object} options.metadata
@@ -624,17 +693,33 @@ module.exports = class RouterController {
      * @returns
      */
     async _createGiftCheckoutSession(options) {
-        if (!this._paymentsService.stripeAPIService.configured) {
+        if (!this._settingsHelpers.arePaidMembersEnabled()) {
             throw new DisabledFeatureError({
                 message: tpl(messages.notConfigured)
             });
         }
 
         try {
-            const paymentLink = await this._paymentsService.getGiftPaymentLink(options);
-
-            return {url: paymentLink};
+            return await this._giftService.service.startCheckout({
+                tierId: options.tierId,
+                offerId: options.offerId,
+                cadence: options.cadence,
+                duration: options.duration,
+                metadata: options.metadata,
+                successUrl: options.successUrl,
+                cancelUrl: options.cancelUrl,
+                buyer: {
+                    memberId: options.member?.id ?? null,
+                    email: options.member?.get('email') ?? options.email ?? null,
+                    name: options.member?.get('name') ?? null,
+                    isAuthenticated: options.isAuthenticated
+                }
+            });
         } catch (err) {
+            if (err instanceof BadRequestError || err instanceof NoPermissionError) {
+                throw err;
+            }
+
             logging.error(err);
             this._sentry?.captureException?.(err);
             throw new BadRequestError({
@@ -694,10 +779,16 @@ module.exports = class RouterController {
             metadata.newsletters = JSON.stringify(await this._validateNewsletters(JSON.parse(metadata.newsletters)));
         }
 
+        removeReservedCheckoutMetadata(metadata);
+
+        const siteUrl = this._urlUtils.getSiteUrl();
+        const successUrl = sanitizeReturnUrl(req.body.successUrl, siteUrl);
+        const cancelUrl = sanitizeReturnUrl(req.body.cancelUrl, siteUrl);
+
         // Build options
         const options = {
-            successUrl: req.body.successUrl,
-            cancelUrl: req.body.cancelUrl,
+            successUrl,
+            cancelUrl,
             email: req.body.customerEmail,
             member,
             metadata,
@@ -715,7 +806,7 @@ module.exports = class RouterController {
             let tier;
             let cadence;
             let offer;
-            let gift;
+            let giftTrialDays;
 
             if (req.body.continueFromGift) {
                 if (!isAuthenticated || !member) {
@@ -723,25 +814,16 @@ module.exports = class RouterController {
                         message: tpl(messages.signInRequired)
                     });
                 }
-                if (member.get('status') !== 'gift') {
-                    throw new BadRequestError({
-                        message: tpl(messages.badRequest),
-                        context: 'Member does not have an active gift subscription'
-                    });
-                }
-
-                gift = await this._giftService.service.getActiveByMember(member.id);
-                if (!gift) {
-                    throw new BadRequestError({
-                        message: tpl(messages.badRequest),
-                        context: 'No active gift subscription found for member'
-                    });
-                }
+                const continuation = await this._giftService.service.preparePaidContinuation({
+                    memberId: member.id,
+                    memberStatus: member.get('status')
+                });
 
                 ({tier, cadence} = await this._getSubscriptionCheckoutData({
-                    tierId: gift.tierId,
-                    cadence: gift.cadence
+                    tierId: continuation.tierId,
+                    cadence: continuation.cadence
                 }));
+                giftTrialDays = continuation.trialDays;
             } else {
                 ({tier, cadence, offer} = await this._getSubscriptionCheckoutData(req.body));
             }
@@ -752,7 +834,7 @@ module.exports = class RouterController {
                 tier,
                 cadence,
                 offer,
-                gift
+                giftTrialDays
             });
 
             // Add welcome_page_url to the response if available and member is authenticated
@@ -763,33 +845,20 @@ module.exports = class RouterController {
             options.personalNote = parsePersonalNote(req.body.personalNote);
             response = await this._createDonationCheckoutSession(options);
         } else if (type === 'gift') {
-            if (!this.labsService.isSet('giftSubscriptions')) {
-                throw new BadRequestError({
-                    message: tpl(messages.giftSubscriptionsNotEnabled)
-                });
-            }
-
             if (!membersEnabled) {
                 throw new BadRequestError({
                     message: tpl(messages.badRequest)
                 });
             }
 
-            if (req.body.offerId) {
-                throw new BadRequestError({
-                    message: tpl(messages.badRequest),
-                    context: 'Offers cannot be applied to gift subscriptions'
-                });
-            }
-
-            const data = await this._getSubscriptionCheckoutData(req.body);
-
             response = await this._createGiftCheckoutSession({
                 ...options,
-                ...data,
-                duration: 1, // gifts are currently 1 month or 1 year only
-                successUrl: this._urlUtils.getSiteUrl(),
-                cancelUrl: this._urlUtils.getSiteUrl()
+                tierId: req.body.tierId,
+                offerId: req.body.offerId,
+                cadence: req.body.cadence,
+                duration: req.body.duration,
+                successUrl: siteUrl,
+                cancelUrl: options.cancelUrl || siteUrl
             });
         }
 
@@ -1028,6 +1097,12 @@ module.exports = class RouterController {
         }
 
         const requestedNewsletterNames = requestedNewsletters.map(newsletter => newsletter.name);
+        // Each name is embedded in a single-quoted item of an NQL `name:[...]`
+        // array, so both quote characters are escaped (a name may contain either).
+        // NQL has no `\\` escape — a lone backslash is read literally — so we
+        // escape quotes only; doubling backslashes would corrupt names that
+        // legitimately contain one. This keeps any injected operators inside the
+        // quoted string, preventing filter breakout.
         const requestedNewsletterNamesFilter = requestedNewsletterNames.map(newsletter => `'${newsletter.replace(/("|')/g, '\\$1')}'`);
         const matchedNewsletters = (await this._newslettersService.getAll({
             filter: `name:[${requestedNewsletterNamesFilter}]`,

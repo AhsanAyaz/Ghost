@@ -1,9 +1,19 @@
 const debug = require('@tryghost/debug')('api:endpoints:utils:serializers:output:posts');
 const mappers = require('./mappers');
-const papaparse = require('papaparse');
 const tiersService = require('../../../../../services/tiers');
+const {createCSVTransform} = require('./posts-csv-transform');
+const {createCSVStreamResponse} = require('./stream-csv-response');
 
 module.exports = {
+    // 204 No Content — bookshelf clears the destroyed model's attributes
+    // (only relations remain), so there is nothing serializable left and
+    // computing its URL would hand the URL service a relations-only resource.
+    destroy(models, apiConfig, frame) {
+        debug('destroy');
+
+        frame.response = {posts: []};
+    },
+
     async all(models, apiConfig, frame) {
         debug('all');
 
@@ -54,7 +64,15 @@ module.exports = {
     },
 
     exportCSV(models, apiConfig, frame) {
-        frame.response = papaparse.unparse(models.data);
+        frame.response = createCSVStreamResponse({
+            source: models.data,
+            transform: createCSVTransform(),
+            filename: models.filename
+        });
+    },
+
+    importCSV(result, apiConfig, frame) {
+        frame.response = result;
     },
 
     bulkEdit(bulkActionResult, _apiConfig, frame) {

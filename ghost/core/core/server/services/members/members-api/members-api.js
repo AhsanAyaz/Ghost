@@ -19,6 +19,7 @@ const WellKnownController = require('./controllers/well-known-controller');
 const {EmailSuppressedEvent} = require('../../email-suppression-list/email-suppression-list');
 const MagicLink = require('../../lib/magic-link/magic-link');
 const DomainEvents = require('@tryghost/domain-events');
+const automationsApi = require('../../automations/automations-api');
 
 module.exports = function MembersAPI({
     tokenConfig: {
@@ -64,11 +65,9 @@ module.exports = function MembersAPI({
         Settings,
         Comment,
         MemberFeedback,
-        Outbox,
-        WelcomeEmailAutomation,
+        Automation,
         WelcomeEmailAutomationRun,
-        AutomatedEmailRecipient,
-        Gift
+        AutomatedEmailRecipient
     },
     tiersService,
     stripeAPIService,
@@ -81,9 +80,11 @@ module.exports = function MembersAPI({
     sentry,
     settingsHelpers,
     urlUtils,
+    urlService,
     commentsService,
     emailAddressService,
-    giftService
+    giftService,
+    customFieldValues
 }) {
     const tokenService = new TokenService({
         privateKey,
@@ -104,7 +105,8 @@ module.exports = function MembersAPI({
         tokenService,
         newslettersService,
         productRepository,
-        WelcomeEmailAutomation,
+        automationsApi,
+        Automation,
         WelcomeEmailAutomationRun,
         Member,
         MemberNewsletter,
@@ -117,11 +119,11 @@ module.exports = function MembersAPI({
         OfferRedemption,
         StripeCustomer,
         StripeCustomerSubscription,
-        Outbox,
         offersAPI
     });
 
     const eventRepository = new EventRepository({
+        urlService,
         DonationPaymentEvent,
         EmailRecipient,
         MemberSubscribeEvent,
@@ -139,7 +141,7 @@ module.exports = function MembersAPI({
         memberAttributionService,
         MemberEmailChangeEvent,
         AutomatedEmailRecipient,
-        Gift
+        giftSubscriptions: giftService
     });
 
     const nextPaymentCalculator = new NextPaymentCalculator();
@@ -165,7 +167,8 @@ module.exports = function MembersAPI({
         settingsHelpers,
         nextPaymentCalculator,
         commentsService,
-        giftService
+        giftService,
+        customFieldValues
     });
 
     const geolocationService = new GeolocationService();
@@ -188,8 +191,7 @@ module.exports = function MembersAPI({
         Offer,
         offersAPI,
         stripeAPIService,
-        settingsCache,
-        giftService
+        settingsCache
     });
 
     const memberController = new MemberController({
@@ -268,8 +270,6 @@ module.exports = function MembersAPI({
             return null;
         }
 
-        const giftSubscriptionsEnabled = labsService.isSet('giftSubscriptions');
-
         let member = oldEmail ? await getMemberIdentityData(oldEmail) : await getMemberIdentityData(email);
 
         if (member) {
@@ -280,8 +280,11 @@ module.exports = function MembersAPI({
                 return getMemberIdentityData(email);
             }
 
-            if (giftToken && giftSubscriptionsEnabled) {
-                await giftService.service.redeem(giftToken, member.id);
+            if (giftToken) {
+                await giftService.service.redeem({
+                    token: giftToken,
+                    memberId: member.id
+                });
             }
 
             await MemberLoginEvent.add({member_id: member.id});
@@ -308,13 +311,18 @@ module.exports = function MembersAPI({
 
         let newMember;
 
-        if (giftToken && giftSubscriptionsEnabled) {
+        if (giftToken) {
             newMember = await Member.transaction(async (transacting) => {
                 const created = await users.create(
                     {name, email, labels, newsletters, attribution, geolocation, status: 'gift'},
                     {transacting}
                 );
-                await giftService.service.redeem(giftToken, created.id, {transacting, newMember: true});
+                await giftService.service.redeem({
+                    token: giftToken,
+                    memberId: created.id,
+                    transacting,
+                    newMember: true
+                });
                 return created;
             });
         } else {

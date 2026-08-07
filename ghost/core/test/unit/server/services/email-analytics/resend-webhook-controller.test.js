@@ -4,7 +4,9 @@ const sinon = require('sinon');
 const logging = require('@tryghost/logging');
 
 const ResendWebhookController = require('../../../../../core/server/services/email-analytics/resend-webhook-controller');
-const EventProcessingResult = require('../../../../../core/server/services/email-analytics/event-processing-result');
+// Named export since upstream converted event-processing-result to TypeScript.
+// It was a default export when this fork branched at 6.37.
+const {EventProcessingResult} = require('../../../../../core/server/services/email-analytics/event-processing-result');
 
 const SECRET_BYTES = Buffer.from('super-secret-signing-key');
 const SECRET = `whsec_${SECRET_BYTES.toString('base64')}`;

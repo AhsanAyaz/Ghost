@@ -15,14 +15,15 @@ let sandbox;
 const userId = DataGenerator.Content.users[0].id;
 
 describe('Update User Last Seen', function () {
-    before(async function () {
+    beforeAll(async function () {
         agent = await agentProvider.getAdminAPIAgent();
         await fixtureManager.init();
 
         // Important to enable the fake timers before logging in
         // Because the last_seen of the owner will be set already here
         sandbox = sinon.createSandbox();
-        clock = sinon.useFakeTimers();
+        // TODO: shouldAdvanceTime is a fake-timer + HTTP-await workaround; see docs/dep-consolidation.md
+        clock = sinon.useFakeTimers({shouldAdvanceTime: true});
 
         await agent.loginAsOwner();
 
@@ -34,7 +35,7 @@ describe('Update User Last Seen', function () {
         );*/
     });
 
-    after(function () {
+    afterAll(function () {
         clock.restore();
         sandbox.restore();
     });

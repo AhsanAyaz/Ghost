@@ -1,5 +1,5 @@
+import LoadingIcon from '../../../assets/icons/spinner.svg?react';
 import React, {FormEventHandler} from 'react';
-import {ReactComponent as LoadingIcon} from '../../../assets/icons/spinner.svg';
 import {useAppContext} from '../../app-context';
 
 export const FormView: React.FC<FormProps & {
@@ -23,7 +23,7 @@ export const FormView: React.FC<FormProps & {
 
     return (
         <div
-            className='flex h-[100vh] flex-col items-center justify-center px-4 sm:px-6 md:px-10'
+            className='flex h-[100vh] flex-col items-center justify-center px-4 transition-colors duration-200 sm:px-6 md:px-10'
             data-testid="wrapper"
             style={{backgroundColor, color: textColor}}
         >

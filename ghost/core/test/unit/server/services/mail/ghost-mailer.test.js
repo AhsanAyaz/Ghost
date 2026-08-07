@@ -1,8 +1,9 @@
 const sinon = require('sinon');
+const {deferred} = require('../../../../utils/deferred')
 const mail = require('../../../../../core/server/services/mail');
 const settingsCache = require('../../../../../core/shared/settings-cache');
 const configUtils = require('../../../../utils/config-utils');
-const urlUtils = require('../../../../../core/shared/url-utils');
+const urlUtils = require('../../../../../core/shared/url-utils').default;
 const logging = require('@tryghost/logging');
 let mailer;
 const assert = require('node:assert/strict');
@@ -42,7 +43,7 @@ const mailDataIncomplete = {
 const sandbox = sinon.createSandbox();
 
 describe('Mail: Ghostmailer', function () {
-    before(function () {
+    beforeAll(function () {
         emailAddress.init();
         sinon.restore();
     });
@@ -79,7 +80,8 @@ describe('Mail: Ghostmailer', function () {
         assert.equal(mailer.transport.transporter.options.direct, true);
     });
 
-    it('sends valid message successfully ', function (done) {
+    it('sends valid message successfully ', function () {
+        const {promise, done} = deferred();
         configUtils.set({mail: {transport: 'stub'}});
 
         mailer = new mail.GhostMailer();
@@ -93,9 +95,11 @@ describe('Mail: Ghostmailer', function () {
 
             done();
         }).catch(done);
+        return promise;
     });
 
-    it('handles failure', function (done) {
+    it('handles failure', function () {
+        const {promise, done} = deferred();
         configUtils.set({mail: {transport: 'stub', options: {error: 'Stub made a boo boo :('}}});
 
         mailer = new mail.GhostMailer();
@@ -108,6 +112,7 @@ describe('Mail: Ghostmailer', function () {
             assert(error.message.includes('Stub made a boo boo :('));
             done();
         }).catch(done);
+        return promise;
     });
 
     it('should fail to send messages when given insufficient data', async function () {
@@ -379,6 +384,44 @@ describe('Mail: Ghostmailer', function () {
             assert(sentMessage['o:tag'].includes('transactional-email'));
             assert(sentMessage['o:tag'].includes('blog-123123'));
             assert.equal(sentMessage['o:tracking-opens'], undefined);
+        });
+
+        it('should enable Mailgun open tracking when explicitly requested', async function () {
+            sandbox.stub(settingsCache, 'get').withArgs('email_track_opens').returns(false);
+
+            mailer = new mail.GhostMailer();
+            mailer.state.usingMailgun = true;
+            const sendMailSpy = sandbox.stub(mailer.transport, 'sendMail').resolves({});
+
+            await mailer.send({
+                to: 'user@example.com',
+                subject: 'test',
+                html: 'content',
+                trackOpens: true
+            });
+
+            const sentMessage = sendMailSpy.firstCall.args[0];
+            assert.equal(sentMessage['o:tracking-opens'], true);
+            assert.equal(sentMessage.trackOpens, undefined);
+        });
+
+        it('should not enable Mailgun open tracking when explicitly disabled', async function () {
+            sandbox.stub(settingsCache, 'get').withArgs('email_track_opens').returns(true);
+
+            mailer = new mail.GhostMailer();
+            mailer.state.usingMailgun = true;
+            const sendMailSpy = sandbox.stub(mailer.transport, 'sendMail').resolves({});
+
+            await mailer.send({
+                to: 'user@example.com',
+                subject: 'test',
+                html: 'content',
+                trackOpens: false
+            });
+
+            const sentMessage = sendMailSpy.firstCall.args[0];
+            assert.equal(sentMessage['o:tracking-opens'], undefined);
+            assert.equal(sentMessage.trackOpens, undefined);
         });
 
         it('should not add site ID tag when site ID is missing', async function () {

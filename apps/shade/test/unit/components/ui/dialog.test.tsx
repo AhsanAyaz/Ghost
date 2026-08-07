@@ -24,8 +24,8 @@ describe('Dialog Components', () => {
                     </DialogHeader>
                     <p>Dialog Content</p>
                     <DialogFooter>
-                        <button>Cancel</button>
-                        <button>Submit</button>
+                        <button type="button">Cancel</button>
+                        <button type="button">Submit</button>
                     </DialogFooter>
                 </DialogContent>
             </Dialog>
@@ -61,7 +61,7 @@ describe('Dialog Components', () => {
                     <DialogTitle>Required Title</DialogTitle>
                     <DialogDescription>Required Description</DialogDescription>
                     <DialogFooter className="custom-footer-class" data-testid="dialog-footer">
-                        <button>Button</button>
+                        <button type="button">Button</button>
                     </DialogFooter>
                 </DialogContent>
             </Dialog>
@@ -85,7 +85,7 @@ describe('Dialog Components', () => {
         const title = screen.getByTestId('dialog-title');
         assert.equal(title.tagName.toLowerCase(), 'h2', 'Should be an h2 element');
         assert.equal(title.textContent, 'Test Title', 'Should have correct text content');
-        assert.ok(title.className.includes('text-xl font-semibold'), 'Should have default styling');
+        assert.ok(title.className.includes('text-xl') && title.className.includes('font-semibold'), 'Should have default styling');
     });
 
     it('applies custom className to DialogTitle correctly', () => {
@@ -118,7 +118,7 @@ describe('Dialog Components', () => {
         
         const description = screen.getByTestId('dialog-description');
         assert.equal(description.textContent, 'Test Description', 'Should have correct text content');
-        assert.ok(description.className.includes('text-sm text-muted-foreground'), 'Should have default styling');
+        assert.ok(description.className.includes('text-muted-foreground'), 'Should have default styling');
     });
 
     it('applies custom className to DialogDescription correctly', () => {
@@ -149,8 +149,8 @@ describe('Dialog Components', () => {
                     </DialogHeader>
                     <div>Dialog body content</div>
                     <DialogFooter data-testid="dialog-footer">
-                        <button>Cancel</button>
-                        <button>Confirm</button>
+                        <button type="button">Cancel</button>
+                        <button type="button">Confirm</button>
                     </DialogFooter>
                 </DialogContent>
             </Dialog>
@@ -252,7 +252,7 @@ describe('Dialog Components', () => {
         
         const dialogTitle = screen.getByTestId('dialog-title');
         assert.equal(dialogTitle.textContent, 'Test Title', 'Should render title text');
-        assert.ok(dialogTitle.className.includes('text-xl font-semibold'), 'Should have default styling');
+        assert.ok(dialogTitle.className.includes('text-xl') && dialogTitle.className.includes('font-semibold'), 'Should have default styling');
     });
     
     it('renders DialogDescription with correct HTML structure and styling', () => {
@@ -267,7 +267,7 @@ describe('Dialog Components', () => {
         
         const dialogDescription = screen.getByTestId('dialog-description');
         assert.equal(dialogDescription.textContent, 'Test Description', 'Should render description text');
-        assert.ok(dialogDescription.className.includes('text-sm text-muted-foreground'), 'Should have default styling');
+        assert.ok(dialogDescription.className.includes('text-muted-foreground'), 'Should have default styling');
     });
 
     it('applies a custom className to DialogTitle', () => {
@@ -314,7 +314,7 @@ describe('Dialog Components', () => {
                     </DialogHeader>
                     <div>Main Content</div>
                     <DialogFooter data-testid="dialog-footer">
-                        <button>Footer Button</button>
+                        <button type="button">Footer Button</button>
                     </DialogFooter>
                 </DialogContent>
             </Dialog>

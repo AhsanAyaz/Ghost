@@ -2,9 +2,10 @@ const sinon = require('sinon');
 const assert = require('node:assert/strict');
 const mail = require('../../../../../core/server/services/mail');
 const SettingsBreadService = require('../../../../../core/server/services/settings/settings-bread-service');
-const urlUtils = require('../../../../../core/shared/url-utils.js');
+const urlUtils = require('../../../../../core/shared/url-utils').default;
 const {mockManager} = require('../../../../utils/e2e-framework');
 const emailAddress = require('../../../../../core/server/services/email-address');
+const logging = require('@tryghost/logging');
 describe('UNIT > Settings BREAD Service:', function () {
     let emailMockReceiver;
 
@@ -133,6 +134,38 @@ describe('UNIT > Settings BREAD Service:', function () {
     });
 
     describe('edit', function () {
+        function createLabsService({automations = false} = {}) {
+            const labsSetting = {
+                key: 'labs',
+                value: JSON.stringify({automations}),
+                group: 'labs'
+            };
+
+            return new SettingsBreadService({
+                SettingsModel: {
+                    async edit(changes) {
+                        return changes.map(change => ({
+                            toJSON: () => ({...labsSetting, ...change})
+                        }));
+                    }
+                },
+                settingsCache: {
+                    get: sinon
+                        .stub()
+                        .withArgs('labs', {resolve: false})
+                        .returns(labsSetting)
+                },
+                mail,
+                urlUtils,
+                singleUseTokenProvider: {},
+                labsService: {
+                    getAll() {
+                        return {automations};
+                    }
+                }
+            });
+        }
+
         it('cannot set stripe_connect_secret_key ', async function () {
             const defaultSettingsManager = new SettingsBreadService({
                 SettingsModel: {
@@ -214,6 +247,148 @@ describe('UNIT > Settings BREAD Service:', function () {
             emailMockReceiver.matchHTMLSnapshot();
             emailMockReceiver.matchPlaintextSnapshot();
             emailMockReceiver.matchMetadataSnapshot();
+        });
+
+        it('logs when automations labs flag is enabled', async function () {
+            const logStub = sinon.stub(logging, 'info');
+            const service = createLabsService({automations: false});
+
+            await service.edit([{
+                key: 'labs',
+                value: JSON.stringify({automations: true})
+            }], {}, null);
+
+            sinon.assert.calledOnceWithExactly(logStub, {
+                event: {
+                    name: 'automations.beta_flag_enabled'
+                }
+            }, 'Automations beta flag enabled');
+        });
+
+        it('does not log when automations labs flag is already enabled', async function () {
+            const logStub = sinon.stub(logging, 'info');
+            const service = createLabsService({automations: true});
+
+            await service.edit([{
+                key: 'labs',
+                value: JSON.stringify({automations: true})
+            }], {}, null);
+
+            sinon.assert.notCalled(logStub);
+        });
+
+        it('does not log when automations labs flag is disabled', async function () {
+            const logStub = sinon.stub(logging, 'info');
+            const service = createLabsService({automations: true});
+
+            await service.edit([{
+                key: 'labs',
+                value: JSON.stringify({automations: false})
+            }], {}, null);
+
+            sinon.assert.notCalled(logStub);
+        });
+    });
+
+    describe('publicSiteAccess limit', function () {
+        const siteSettings = {
+            is_private: {key: 'is_private', value: true, group: 'site'},
+            password: {key: 'password', value: 'silver042', group: 'site'}
+        };
+
+        function createService({isDisabled = false} = {}) {
+            return new SettingsBreadService({
+                SettingsModel: {
+                    async edit(changes) {
+                        return changes.map(change => ({toJSON: () => ({...siteSettings[change.key], ...change})}));
+                    }
+                },
+                settingsCache: {
+                    get: key => siteSettings[key],
+                    getAll: () => ({...siteSettings})
+                },
+                mail,
+                urlUtils,
+                singleUseTokenProvider: {},
+                labsService: {getAll: () => ({})},
+                limitsService: {
+                    isDisabled: sinon.stub().withArgs('publicSiteAccess').returns(isDisabled)
+                }
+            });
+        }
+
+        describe('browse', function () {
+            it('marks is_private and password as is_read_only when the limit is disabled', async function () {
+                const service = createService({isDisabled: true});
+
+                const settings = await service.browse({user: 'test'});
+                const byKey = Object.fromEntries(settings.map(s => [s.key, s]));
+
+                assert.equal(byKey.is_private.is_read_only, true);
+                assert.equal(byKey.password.is_read_only, true);
+            });
+
+            it('does not mark is_private or password as is_read_only when the limit is not disabled', async function () {
+                const service = createService({isDisabled: false});
+
+                const settings = await service.browse({user: 'test'});
+                const byKey = Object.fromEntries(settings.map(s => [s.key, s]));
+
+                assert.equal(byKey.is_private.is_read_only, undefined);
+                assert.equal(byKey.password.is_read_only, undefined);
+            });
+        });
+
+        describe('edit', function () {
+            it('rejects external attempts to set is_private = false when the limit is disabled', async function () {
+                const service = createService({isDisabled: true});
+
+                await assert.rejects(
+                    service.edit([{key: 'is_private', value: false}], {context: {user: 'test'}}, null),
+                    /Site visibility and access code cannot be changed/
+                );
+            });
+
+            it('rejects external attempts to change password when the limit is disabled', async function () {
+                const service = createService({isDisabled: true});
+
+                await assert.rejects(
+                    service.edit([{key: 'password', value: 'attacker-chosen-code'}], {context: {user: 'test'}}, null),
+                    /Site visibility and access code cannot be changed/
+                );
+            });
+
+            it('allows is_private = true (no-op) when the limit is disabled', async function () {
+                const service = createService({isDisabled: true});
+
+                const settings = await service.edit([{key: 'is_private', value: true}], {context: {user: 'test'}}, null);
+
+                assert.equal(settings.find(s => s.key === 'is_private').value, true);
+            });
+
+            it('allows internal context to edit is_private and password when the limit is disabled', async function () {
+                const service = createService({isDisabled: true});
+
+                const settings = await service.edit([
+                    {key: 'is_private', value: false},
+                    {key: 'password', value: 'regenerated-by-ghost'}
+                ], {context: {internal: true}}, null);
+
+                assert.equal(settings.find(s => s.key === 'is_private').value, false);
+                assert.equal(settings.find(s => s.key === 'password').value, 'regenerated-by-ghost');
+            });
+
+            it('does not block edits when the limit is not disabled', async function () {
+                const service = createService({isDisabled: false});
+
+                const settings = await service.edit([
+                    {key: 'is_private', value: false},
+                    {key: 'password', value: 'user-chosen'}
+                ], {context: {user: 'test'}}, null);
+
+                assert.equal(settings.find(s => s.key === 'is_private').value, false);
+                assert.equal(settings.find(s => s.key === 'password').value, 'user-chosen');
+            });
         });
     });
 

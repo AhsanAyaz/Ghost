@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const sinon = require('sinon');
-const models = require('../../../../core/server/models');
+const {Tag} = require('../../../../core/server/models/tag');
 const {knex} = require('../../../../core/server/data/db');
 
 describe('Unit: models/tag', function () {
@@ -9,19 +9,19 @@ describe('Unit: models/tag', function () {
     });
 
     describe('SQL', function () {
-        const mockDb = require('mock-knex');
+        const mockDb = require('../../../utils/mock-knex');
         let tracker;
 
-        before(function () {
+        beforeAll(function () {
             mockDb.mock(knex);
             tracker = mockDb.getTracker();
         });
 
-        after(function () {
+        afterAll(function () {
             sinon.restore();
         });
 
-        after(function () {
+        afterAll(function () {
             mockDb.unmock(knex);
         });
 
@@ -34,7 +34,7 @@ describe('Unit: models/tag', function () {
                 query.response([]);
             });
 
-            return models.Tag.findPage({
+            return Tag.findPage({
                 filter: 'count.posts:>=1',
                 order: 'count.posts DESC',
                 limit: 'all',

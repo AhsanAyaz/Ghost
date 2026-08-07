@@ -50,7 +50,7 @@ describe('UNIT - services/routing/CollectionRouter', function () {
             sinon.assert.calledOnce(routerCreatedSpy);
             sinon.assert.calledWith(routerCreatedSpy, collectionRouter);
 
-            sinon.assert.calledThrice(mountRouteSpy);
+            sinon.assert.callCount(mountRouteSpy, 4);
             sinon.assert.calledTwice(express.Router.param);
 
             // parent route
@@ -65,9 +65,23 @@ describe('UNIT - services/routing/CollectionRouter', function () {
             assert.equal(mountRouteSpy.args[2][0], '/:slug/:options(edit)?/');
             assert.equal(mountRouteSpy.args[2][1], controllers.entry);
 
+            // markdown variant
+            assert.equal(mountRouteSpy.args[3][0], '/:slug.md');
+
             sinon.assert.calledOnce(mountRouterSpy);
             assert.equal(mountRouterSpy.args[0][0], '/');
             assert.equal(mountRouterSpy.args[0][1], collectionRouter.rssRouter.router());
+        });
+
+        it('converts a domain {slug} permalink to :slug notation', function () {
+            const collectionRouter = new CollectionRouter('/', {permalink: '/{primary_tag}/{slug}/'}, RESOURCE_CONFIG, routerCreatedSpy);
+
+            // the router owns the {slug} -> :slug conversion via the permalink adapter
+            assert.equal(collectionRouter.getPermalinks().getValue(), '/:primary_tag/:slug/');
+
+            // and the express routes are mounted with :slug
+            assert.equal(mountRouteSpy.args[2][0], '/:primary_tag/:slug/:options(edit)?/');
+            assert.equal(mountRouteSpy.args[3][0], '/:primary_tag/:slug.md');
         });
 
         it('router name', function () {
@@ -97,7 +111,7 @@ describe('UNIT - services/routing/CollectionRouter', function () {
             sinon.assert.calledOnce(routerCreatedSpy);
             sinon.assert.calledWith(routerCreatedSpy, collectionRouter);
 
-            sinon.assert.calledThrice(mountRouteSpy);
+            sinon.assert.callCount(mountRouteSpy, 4);
 
             // parent route
             assert.equal(mountRouteSpy.args[0][0], '/blog/');
@@ -110,6 +124,9 @@ describe('UNIT - services/routing/CollectionRouter', function () {
             // permalinks
             assert.equal(mountRouteSpy.args[2][0], '/blog/:year/:slug/:options(edit)?/');
             assert.equal(mountRouteSpy.args[2][1], controllers.entry);
+
+            // markdown variant
+            assert.equal(mountRouteSpy.args[3][0], '/blog/:year/:slug.md');
 
             sinon.assert.calledOnce(mountRouterSpy);
             assert.equal(mountRouterSpy.args[0][0], '/blog/');
@@ -180,6 +197,18 @@ describe('UNIT - services/routing/CollectionRouter', function () {
                 order: 'published asc',
                 limit: 19
             });
+        });
+
+        it('passes route data through in domain form', function () {
+            const collectionRouter = new CollectionRouter('/podcast/', {
+                permalink: '/podcast/{slug}/',
+                data: {'my-tag': 'tag.podcast'}
+            }, RESOURCE_CONFIG, routerCreatedSpy);
+
+            collectionRouter._prepareEntriesContext(req, res, next);
+
+            sinon.assert.calledOnce(next);
+            assert.deepEqual(res.routerOptions.data, {'my-tag': 'tag.podcast'});
         });
     });
 });

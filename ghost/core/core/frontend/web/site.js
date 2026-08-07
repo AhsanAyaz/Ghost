@@ -6,8 +6,8 @@ const {MemberPageViewEvent} = require('../../shared/events');
 
 // App requires
 const config = require('../../shared/config');
-const storage = require('../../server/adapters/storage');
-const urlUtils = require('../../shared/url-utils');
+const adapterManager = require('../../server/services/adapter-manager').default;
+const urlUtils = require('../../shared/url-utils').default;
 const sitemapHandler = require('../services/sitemap/handler');
 const serveFavicon = require('./routers/serve-favicon');
 const servePublicFiles = require('./routers/serve-public-file');
@@ -68,12 +68,39 @@ module.exports = function setupSiteApp(routerConfig) {
     // Public files (sitemap.xsl, stylesheets, scripts, etc.)
     servePublicFiles(siteApp);
 
+    const settingsCache = require('../../shared/settings-cache');
+    const labs = require('../../shared/labs');
+    const routing = require('../services/routing');
+    const {api} = require('../services/proxy');
+    const {createLlmsService} = require('../services/llms/service');
+    const {createLlmsHandler} = require('../services/llms/handler');
+    const {createLlmsDiscovery} = require('./middleware/llms-discovery');
+
+    const llmsService = createLlmsService({
+        settingsCache,
+        labs,
+        config,
+        urlUtils,
+        routing,
+        api
+    });
+
+    siteApp.set('llmsService', llmsService);
+
+    const llmsHandler = createLlmsHandler({
+        llmsService,
+        config,
+        settingsCache
+    });
+
+    siteApp.use(createLlmsDiscovery({settingsCache, labs}));
+
     // Serve site images using the storage adapter
-    siteApp.use(STATIC_IMAGE_URL_PREFIX, mw.handleImageSizes, storage.getStorage('images').serve());
+    siteApp.use(STATIC_IMAGE_URL_PREFIX, mw.handleImageSizes, adapterManager.getAdapter('storage:images').serve());
     // Serve site media using the storage adapter
-    siteApp.use(STATIC_MEDIA_URL_PREFIX, storage.getStorage('media').serve());
+    siteApp.use(STATIC_MEDIA_URL_PREFIX, adapterManager.getAdapter('storage:media').serve());
     // Serve site files using the storage adapter
-    siteApp.use(STATIC_FILES_URL_PREFIX, storage.getStorage('files').serve());
+    siteApp.use(STATIC_FILES_URL_PREFIX, adapterManager.getAdapter('storage:files').serve());
 
     // /member/.well-known/* serves files (e.g. jwks.json) so it needs to be mounted before the prettyUrl mw to avoid trailing slashes
     siteApp.use(
@@ -97,6 +124,9 @@ module.exports = function setupSiteApp(routerConfig) {
     // Serve IndexNow API key verification file (/{key}.txt)
     siteApp.use(mw.serveIndexNowKey);
 
+    // Activates the staff toolbar on the frontend domain and marks eligible requests
+    siteApp.use(mw.adminToolbar);
+
     // Theme static assets/files
     siteApp.use(mw.staticTheme());
 
@@ -104,6 +134,8 @@ module.exports = function setupSiteApp(routerConfig) {
 
     // site map - this should probably be refactored to be an internal app
     sitemapHandler(siteApp);
+
+    llmsHandler.mountLlmsRoutes(siteApp);
 
     // Global handling for member session, ensures a member is logged in to the frontend
     siteApp.use(membersService.middleware.loadMemberSession);

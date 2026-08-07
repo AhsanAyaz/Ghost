@@ -1,5 +1,5 @@
 const settingsCache = require('../../shared/settings-cache');
-const urlUtils = require('../../shared/url-utils');
+const urlUtils = require('../../shared/url-utils').default;
 const logging = require('@tryghost/logging');
 
 // These are in filename order
@@ -15,7 +15,7 @@ const getExcerpt = require('./excerpt');
 const getImageDimensions = require('./image-dimensions');
 const getKeywords = require('./keywords');
 const getModifiedDate = require('./modified-date');
-const getOgType = require('./og-type');
+const {getOgType} = require('./og-type');
 const getOgImage = require('./og-image');
 const getPaginatedUrl = require('./paginated-url');
 const getPublishedDate = require('./published-date');
