@@ -36,6 +36,15 @@ module.exports = function setupMembersApp() {
     // Webhooks
     membersApp.post('/webhooks/stripe', bodyParser.raw({type: 'application/json'}), stripeService.webhookController.handle.bind(stripeService.webhookController));
 
+    // Resend email analytics events (opens/deliveries/bounces/complaints).
+    // Raw body required — the svix signature is computed over the exact bytes.
+    const ResendWebhookController = require('../../services/email-analytics/resend-webhook-controller');
+    const resendWebhookController = new ResendWebhookController({
+        config,
+        analyticsServiceWrapper: require('../../services/email-analytics')
+    });
+    membersApp.post('/webhooks/resend', bodyParser.raw({type: 'application/json'}), resendWebhookController.handle.bind(resendWebhookController));
+
     // Initializes members specific routes as well as assigns members specific data to the req/res objects
     // We don't want to add global bodyParser middleware as that interferes with stripe webhook requests on - `/webhooks`.
 

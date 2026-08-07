@@ -65,6 +65,15 @@ class ResendEmailProvider {
                 headers
             };
 
+            if (data.emailId) {
+                // Analytics join key: Resend echoes tags back in webhook
+                // payloads (custom headers are not reliably echoed), so this
+                // is how email.opened events find the Ghost email — the
+                // analogue of Mailgun's user-variables.email-id. See
+                // resend-event-mapper.js and adr/0003-resend-analytics-webhook.md
+                emailObj.tags = [{name: 'ghost-email-id', value: data.emailId}];
+            }
+
             if (data.replyTo) {
                 emailObj.replyTo = data.replyTo;
             }
