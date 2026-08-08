@@ -57,25 +57,29 @@ describe('ResendWebhookController', function () {
     beforeEach(function () {
         config = {get: sinon.stub()};
         config.get.withArgs('bulkEmail').returns({resend: {webhookSigningSecret: SECRET}});
+        // Mirrors NewsletterEmailAnalyticsBatchProcessor's real surface:
+        // processBatch(events, result, fetchData) MUTATES `result`, and
+        // aggregate({includeOpenedEvents, processingResult, isFinal}).
+        //
+        // History worth keeping: this stub previously exposed processEvent /
+        // aggregateStats on a `service` object, which was Ghost 6.37's API. Those
+        // methods are now PRIVATE on the batch processor, so the suite passed
+        // 152/152 while every webhook 500'd in production after the 6.57 upgrade.
+        // A stub that outlives the API it imitates tests nothing — keep this
+        // honest to the real class.
         service = {
-            processEvent: sinon.stub().resolves(new EventProcessingResult({
-                opened: 1,
-                emailIds: ['62f3aebaaa887b504a40519f'],
-                memberIds: ['62ed25f69ae8f1a8c22d1a2f']
-            })),
-            aggregateStats: sinon.stub().resolves({emailAggregationTimeMs: 0, memberAggregationTimeMs: 0})
+            processBatch: sinon.stub().callsFake(async (events, result) => {
+                result.merge({
+                    opened: 1,
+                    emailIds: ['62f3aebaaa887b504a40519f'],
+                    memberIds: ['62ed25f69ae8f1a8c22d1a2f']
+                });
+            }),
+            aggregate: sinon.stub().resolves({emailAggregationTimeMs: 0, memberAggregationTimeMs: 0})
         };
-        // Mirrors the real module shape: services/email-analytics exports a
-        // module-level init() plus `newsletters` and `automations` wrappers, and
-        // the service hangs off the WRAPPER, not the module. The previous stub
-        // put `service` on the module itself, which matched Ghost 6.37 — so this
-        // suite stayed green while production 500'd on every webhook after the
-        // 6.57 upgrade. Keep this stub honest to the module or it tests nothing.
         analyticsServiceWrapper = {
             newsletters: {},
-            init: sinon.stub().callsFake(function () {
-                this.newsletters.service = service;
-            })
+            init: sinon.stub()
         };
         loggingWarnStub = sinon.stub(logging, 'warn');
         loggingErrorStub = sinon.stub(logging, 'error');
@@ -86,7 +90,11 @@ describe('ResendWebhookController', function () {
     });
 
     function buildController() {
-        return new ResendWebhookController({config, analyticsServiceWrapper});
+        return new ResendWebhookController({
+            config,
+            analyticsServiceWrapper,
+            createEventProcessor: () => service
+        });
     }
 
     it('responds 404 and logs when the signing secret is not configured', async function () {
@@ -99,7 +107,7 @@ describe('ResendWebhookController', function () {
 
         sinon.assert.calledWith(res.writeHead, 404);
         sinon.assert.calledWithMatch(loggingWarnStub, /webhookSigningSecret/);
-        sinon.assert.notCalled(service.processEvent);
+        sinon.assert.notCalled(service.processBatch);
     });
 
     it('responds 401 and logs on an invalid signature', async function () {
@@ -112,7 +120,7 @@ describe('ResendWebhookController', function () {
 
         sinon.assert.calledWith(res.writeHead, 401);
         sinon.assert.calledWithMatch(loggingWarnStub, /Rejected webhook/);
-        sinon.assert.notCalled(service.processEvent);
+        sinon.assert.notCalled(service.processBatch);
     });
 
     it('responds 401 when svix headers are missing entirely', async function () {
@@ -123,7 +131,7 @@ describe('ResendWebhookController', function () {
         await controller.handle({body, headers: {}}, res);
 
         sinon.assert.calledWith(res.writeHead, 401);
-        sinon.assert.notCalled(service.processEvent);
+        sinon.assert.notCalled(service.processBatch);
     });
 
     it('responds 400 on a signed but unparseable body', async function () {
@@ -143,7 +151,7 @@ describe('ResendWebhookController', function () {
         }, res);
 
         sinon.assert.calledWith(res.writeHead, 400);
-        sinon.assert.notCalled(service.processEvent);
+        sinon.assert.notCalled(service.processBatch);
     });
 
     it('processes a valid opened event and aggregates stats', async function () {
@@ -153,14 +161,14 @@ describe('ResendWebhookController', function () {
 
         await controller.handle({body, headers}, res);
 
-        sinon.assert.calledOnce(service.processEvent);
-        const event = service.processEvent.getCall(0).args[0];
+        sinon.assert.calledOnce(service.processBatch);
+        const event = service.processBatch.getCall(0).args[0][0];
         assert.equal(event.type, 'opened');
         assert.equal(event.recipientEmail, 'member@example.com');
         assert.equal(event.emailId, '62f3aebaaa887b504a40519f');
 
-        sinon.assert.calledOnce(service.aggregateStats);
-        const [result, includeOpenedEvents] = service.aggregateStats.getCall(0).args;
+        sinon.assert.calledOnce(service.aggregate);
+        const {processingResult: result, includeOpenedEvents} = service.aggregate.getCall(0).args[0];
         assert.deepEqual(result.emailIds, ['62f3aebaaa887b504a40519f']);
         assert.equal(includeOpenedEvents, true);
 
@@ -168,7 +176,7 @@ describe('ResendWebhookController', function () {
     });
 
     it('passes includeOpenedEvents=false for non-opened events', async function () {
-        service.processEvent.resolves(new EventProcessingResult({
+        service.processBatch.callsFake(async (events, result) => result.merge({
             delivered: 1,
             emailIds: ['62f3aebaaa887b504a40519f'],
             memberIds: ['62ed25f69ae8f1a8c22d1a2f']
@@ -179,7 +187,7 @@ describe('ResendWebhookController', function () {
 
         await controller.handle({body, headers}, res);
 
-        assert.equal(service.aggregateStats.getCall(0).args[1], false);
+        assert.equal(service.aggregate.getCall(0).args[0].includeOpenedEvents, false);
         sinon.assert.calledWith(res.writeHead, 200);
     });
 
@@ -191,11 +199,11 @@ describe('ResendWebhookController', function () {
         await controller.handle({body, headers}, res);
 
         sinon.assert.calledWith(res.writeHead, 200);
-        sinon.assert.notCalled(service.processEvent);
+        sinon.assert.notCalled(service.processBatch);
     });
 
     it('logs and skips aggregation when the event cannot be correlated', async function () {
-        service.processEvent.resolves(new EventProcessingResult({unprocessable: 1}));
+        service.processBatch.callsFake(async (events, result) => result.merge({unprocessable: 1}));
         const controller = buildController();
         const {body, headers} = signedRequest(OPENED_PAYLOAD);
         const res = buildResponse();
@@ -203,12 +211,12 @@ describe('ResendWebhookController', function () {
         await controller.handle({body, headers}, res);
 
         sinon.assert.calledWithMatch(loggingWarnStub, /Could not correlate/);
-        sinon.assert.notCalled(service.aggregateStats);
+        sinon.assert.notCalled(service.aggregate);
         sinon.assert.calledWith(res.writeHead, 200);
     });
 
     it('responds 500 so Resend retries when processing fails', async function () {
-        service.processEvent.rejects(new Error('db exploded'));
+        service.processBatch.rejects(new Error('db exploded'));
         const controller = buildController();
         const {body, headers} = signedRequest(OPENED_PAYLOAD);
         const res = buildResponse();
