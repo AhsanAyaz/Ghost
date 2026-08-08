@@ -65,11 +65,17 @@ describe('ResendWebhookController', function () {
             })),
             aggregateStats: sinon.stub().resolves({emailAggregationTimeMs: 0, memberAggregationTimeMs: 0})
         };
+        // Mirrors the real module shape: services/email-analytics exports a
+        // module-level init() plus `newsletters` and `automations` wrappers, and
+        // the service hangs off the WRAPPER, not the module. The previous stub
+        // put `service` on the module itself, which matched Ghost 6.37 — so this
+        // suite stayed green while production 500'd on every webhook after the
+        // 6.57 upgrade. Keep this stub honest to the module or it tests nothing.
         analyticsServiceWrapper = {
+            newsletters: {},
             init: sinon.stub().callsFake(function () {
-                this.service = service;
-            }),
-            service
+                this.newsletters.service = service;
+            })
         };
         loggingWarnStub = sinon.stub(logging, 'warn');
         loggingErrorStub = sinon.stub(logging, 'error');

@@ -80,10 +80,20 @@ module.exports = class ResendWebhookController {
         }
 
         try {
-            // Idempotent (init() early-returns once the service exists);
-            // covers webhooks arriving before the boot-time init completes
+            // Idempotent (each wrapper's init() early-returns once its service
+            // exists); covers webhooks arriving before boot-time init completes.
             this.#analyticsServiceWrapper.init();
-            const service = this.#analyticsServiceWrapper.service;
+
+            // Ghost 6.5x runs TWO analytics wrappers — `newsletters` and
+            // `automations` — where 6.37 exported a single wrapper with `.service`
+            // directly on the module. Newsletter opens/deliveries belong to the
+            // newsletters one. Reading `.service` off the module instead silently
+            // yields undefined and every webhook 500s, which is exactly how this
+            // broke on the 6.57 upgrade.
+            //
+            // Automated-email events would need routing by email type to the
+            // automations wrapper; not implemented, so they fall here too.
+            const service = this.#analyticsServiceWrapper.newsletters.service;
 
             const result = await service.processEvent(event);
             if (result.unprocessable) {
