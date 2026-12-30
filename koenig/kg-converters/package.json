@@ -1,13 +1,18 @@
 {
   "name": "@tryghost/kg-converters",
-  "version": "1.2.3",
+  "version": "1.2.13",
+  "description": "Converts between serialized Mobiledoc and Lexical formats for Ghost's editor",
+  "license": "MIT",
+  "author": "Ghost Foundation",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/TryGhost/Ghost.git",
     "directory": "koenig/kg-converters"
   },
-  "author": "Ghost Foundation",
-  "license": "MIT",
+  "files": [
+    "build",
+    "!build/**/*.tsbuildinfo"
+  ],
   "main": "build/cjs/index.js",
   "module": "build/esm/index.js",
   "types": "build/esm/index.d.ts",
@@ -19,6 +24,9 @@
       "require": "./build/cjs/index.js"
     }
   },
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "dev": "tsc --watch --preserveWatchOutput",
     "build": "tsc && tsc -p tsconfig.cjs.json && echo '{\"type\":\"module\"}' > build/esm/package.json",
@@ -28,21 +36,14 @@
     "posttest": "pnpm lint",
     "lint": "eslint . --cache"
   },
-  "files": [
-    "build"
-  ],
-  "publishConfig": {
-    "access": "public"
-  },
   "devDependencies": {
     "@eslint/js": "catalog:",
     "@types/node": "catalog:",
+    "@typescript/native": "catalog:",
     "@vitest/coverage-v8": "catalog:",
     "eslint-plugin-ghost": "catalog:",
-    "@typescript/native": "catalog:",
     "typescript": "catalog:",
     "typescript-eslint": "catalog:",
     "vitest": "catalog:"
-  },
-  "dependencies": {}
+  }
 }
